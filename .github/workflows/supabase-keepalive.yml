@@ -1,0 +1,76 @@
+name: Supabase Database Keep-Alive
+
+on:
+  schedule:
+    # Berjalan otomatis setiap 3 hari pukul 03:00 UTC (10:00 WIB)
+    # Supabase Free Tier auto-pause setelah 7 hari tanpa aktivitas
+    - cron: '0 3 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Supabase Secrets
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Secret VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum diisi di GitHub Repository Secrets."
+            exit 1
+          fi
+
+      - name: Ping Supabase Keep-Alive Edge Function & PostgREST Database
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          BASE_URL="${SUPABASE_URL%/}"
+          EDGE_OK=0
+          REST_OK=0
+
+          echo "1) Memanggil Edge Function keep-alive..."
+          EDGE_STATUS=$(curl -sS -o /tmp/edge_resp.json -w "%{http_code}" \
+            -X GET "${BASE_URL}/functions/v1/keep-alive?source=github-actions" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            --max-time 25 || echo "000")
+
+          echo "HTTP Status Edge Function: ${EDGE_STATUS}"
+          if [ "$EDGE_STATUS" -ge 200 ] && [ "$EDGE_STATUS" -lt 300 ]; then
+            EDGE_OK=1
+            cat /tmp/edge_resp.json
+            echo ""
+          else
+            echo "Edge Function keep-alive belum aktif atau merespons status ${EDGE_STATUS}. Melanjutkan ping PostgREST..."
+          fi
+
+          echo "2) Memverifikasi koneksi query langsung ke PostgREST PostgreSQL..."
+          REST_STATUS=$(curl -sS -o /tmp/rest_resp.json -w "%{http_code}" \
+            -X GET "${BASE_URL}/rest/v1/brand_settings?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            --max-time 25 || echo "000")
+
+          echo "HTTP Status PostgREST: ${REST_STATUS}"
+          if [ "$REST_STATUS" -ge 200 ] && [ "$REST_STATUS" -lt 300 ]; then
+            REST_OK=1
+          fi
+
+          {
+            echo "### Status Keep-Alive Supabase"
+            echo "- Waktu cek (UTC): \`$(date -u +"%Y-%m-%d %H:%M:%S UTC")\`"
+            echo "- Edge Function \`keep-alive\`: HTTP \`${EDGE_STATUS}\`"
+            echo "- PostgREST Database Query: HTTP \`${REST_STATUS}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$EDGE_OK" -eq 0 ] && [ "$REST_OK" -eq 0 ]; then
+            echo "::error::Ping keep-alive ke Supabase gagal (Edge=${EDGE_STATUS}, REST=${REST_STATUS})."
+            exit 1
+          fi
+
+          echo "Supabase database berhasil di-ping dan tetap aktif!"

@@ -1,0 +1,6 @@
+{
+  "name": "FAKTA HULU (6108) — Platform Indikator Statistik Strategis Kapuas Hulu",
+  "description": "Platform Cue Card indikator statistik strategis dan eksplorasi fakta pembangunan Kabupaten Kapuas Hulu (Kode Wilayah BPS 6108) dengan gaya Factfulness & Hook Point.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

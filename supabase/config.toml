@@ -1,0 +1,19 @@
+# Supabase CLI Configuration — BLINDSPOT Kapuas Hulu (6108)
+# Note: verify_jwt is set to false at gateway level so browser CORS preflight (OPTIONS)
+# is always answered cleanly. Admin functions (ai-generate-article, bps-proxy, ai-scrape-bps)
+# strictly enforce Supabase Auth JWT + public.admins table checks inside each handler.
+
+[functions.ai-analyze-chart]
+verify_jwt = false
+
+[functions.ai-generate-article]
+verify_jwt = false
+
+[functions.bps-proxy]
+verify_jwt = false
+
+[functions.ai-scrape-bps]
+verify_jwt = false
+
+[functions.keep-alive]
+verify_jwt = false
