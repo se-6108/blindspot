@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <rect
+    x="1"
+    y="1"
+    width="34"
+    height="34"
+    rx="10"
+    fill="#141414"
+    stroke="#262626"
+    stroke-width="1.5"
+  />
+  <circle
+    cx="17"
+    cy="18"
+    r="10"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="2.2"
+    stroke-dasharray="44 16"
+    stroke-linecap="round"
+  />
+  <circle cx="17" cy="18" r="4.5" fill="#0284C7" />
+  <circle
+    cx="26"
+    cy="10"
+    r="3.8"
+    fill="#B80000"
+    stroke="#141414"
+    stroke-width="1.2"
+  />
+</svg>

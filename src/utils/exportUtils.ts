@@ -768,7 +768,7 @@ export function downloadSingleCueCardPng(
     drawWrappedLines(ctx, aiFactsLines, padX + 20, curY + 48, 20);
     curY += factsBoxH + 14;
 
-    // Box 2: Gambaran Kontekstual
+    // Box 2: Penjelasan Sederhana (Bahasa Awam)
     const contextBoxH = 44 + aiContextLines.length * 20 + 16;
     drawRoundedRect(ctx, padX, curY, contentW, contextBoxH, 16);
     ctx.fillStyle = pal.subCardBg;
@@ -779,7 +779,7 @@ export function downloadSingleCueCardPng(
 
     ctx.fillStyle = pal.amberText;
     ctx.font = '800 12.5px "Montserrat", sans-serif';
-    ctx.fillText('2. GAMBARAN KONTEKSTUAL', padX + 20, curY + 26);
+    ctx.fillText('2. PENJELASAN SEDERHANA (BAHASA AWAM)', padX + 20, curY + 26);
 
     ctx.fillStyle = pal.inkSecondary;
     ctx.font = '500 13.5px "Montserrat", sans-serif';

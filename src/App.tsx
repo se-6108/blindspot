@@ -412,6 +412,15 @@ function BlindspotDashboard() {
     };
   }, []);
 
+  useEffect(() => {
+    const brandTitle = brandConfig.brand_name || 'BLINDSPOT';
+    const tagline =
+      brandConfig.sub_brand || "Revealing the facts you didn't see coming.";
+    document.title = isAdminPage
+      ? `Studio Admin | ${brandTitle}`
+      : `${brandTitle} — ${tagline}`;
+  }, [brandConfig.brand_name, brandConfig.sub_brand, isAdminPage]);
+
   const openAdminWorkspace = (
     tab: 'indicators' | 'scrape' | 'articles' | 'branding' | 'cloud',
     options?: {
@@ -745,6 +754,18 @@ function BlindspotDashboard() {
     setUser(null);
     setHasAdminDoc(false);
     showToast('Keluar dari sesi Admin.');
+  };
+
+  const handleRefreshAdminAccess = async (): Promise<boolean> => {
+    if (!user) return false;
+    const verified = await checkIsAdminUser(user.id);
+    setHasAdminDoc(verified);
+    if (verified) {
+      showToast('Akses Admin Supabase terverifikasi! Selamat datang di Studio Admin.');
+    } else {
+      showToast('Akun belum ditemukan di tabel public.admins. Pastikan SQL sudah dijalankan di Supabase.');
+    }
+    return verified;
   };
 
   const handleSaveIndicator = async (
@@ -1189,6 +1210,7 @@ function BlindspotDashboard() {
           onClose={closeAdminWorkspace}
           onAdminSignIn={handleAdminSignIn}
           onAdminSignOut={handleAdminSignOut}
+          onRefreshAdminAccess={handleRefreshAdminAccess}
           onSaveIndicator={handleSaveIndicator}
           onDeleteIndicator={handleDeleteIndicator}
           onSaveArticle={handleSaveArticle}

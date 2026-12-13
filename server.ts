@@ -479,7 +479,7 @@ Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
   "headline": "Satu kalimat simpulan eksekutif tajam (maksimal 22 kata, tanpa nama tokoh/konsultan)",
   "executiveSummaryParagraph": "Satu paragraf ringkas (2-3 kalimat) yang merangkum capaian terbaru, arah perubahan historis, dan posisi Kapuas Hulu secara presisi.",
   "roslingFactfulness": "Pembacaan fakta empiris yang membedah tren nyata dan WAJIB membandingkan posisi Kabupaten Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat, rata-rata Provinsi Kalimantan Barat, dan angka Nasional secara proporsional.",
-  "feynmanAnalogy": "Penjelasan kontekstual menggunakan analogi kehidupan sehari-hari masyarakat Kalimantan (misalnya rumah tangga, sungai, kebun, pasar, atau distribusi pangan) agar makna angka statistik langsung mudah dipahami warga maupun pejabat daerah.",
+  "feynmanAnalogy": "Penjelasan super sederhana dengan bahasa sehari-hari untuk orang awam (seperti menjelaskan langsung ke warga umum atau anak sekolah agar langsung paham apa arti angka dan tren ini bagi kehidupan mereka sehari-hari, tanpa istilah statistik yang rumit; TIDAK harus dipaksakan memakai analogi atau perumpamaan, cukup lugas, hangat, dan langsung mengena).",
   "mckinseyRecommendations": [
     {
       "title": "Judul Program Aksi Pemda 1 (Realistis & Siap Dilaksanakan OPD Kabupaten)",

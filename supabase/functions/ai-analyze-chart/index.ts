@@ -50,7 +50,7 @@ Deno.serve(async (req: Request) => {
 Gaya penulisan Anda tajam, empiris, membumi, dan terstruktur layaknya laporan jurnalisme data kelas dunia dan nota kebijakan pemerintah daerah.
 
 ATURAN KETAT YANG WAJIB DIPATUHI:
-1. DILARANG KERAS menyebut nama tokoh, firma konsultan, atau merek kerangka kerja apa pun (JANGAN pernah menulis nama Hans Rosling, Factfulness, Richard Feynman, Feynman, atau McKinsey). Terapkan ketajaman analisis empiris, analogi sehari-hari yang jernih, dan rekomendasi kebijakan terstruktur secara natural tanpa menyebut namanya.
+1. DILARANG KERAS menyebut nama tokoh, firma konsultan, atau merek kerangka kerja apa pun (JANGAN pernah menulis nama Hans Rosling, Factfulness, Richard Feynman, Feynman, atau McKinsey). Terapkan ketajaman analisis empiris, penjelasan super sederhana untuk orang awam (bahasa sehari-hari tanpa istilah statistik rumit), dan rekomendasi kebijakan terstruktur secara natural tanpa menyebut namanya.
 2. DILARANG menggunakan tanda em-dash (\u2014). Gunakan koma, titik dua, atau tanda hubung pendek biasa.
 3. WAJIB menyertakan perbandingan konkret Kabupaten Kapuas Hulu terhadap kabupaten/kota lain di Kalimantan Barat (seperti Sintang, Melawi, Sanggau, Sekadau, Sambas, Ketapang, atau Pontianak sesuai data), angka rata-rata Provinsi Kalimantan Barat, serta angka Nasional.
 4. SEMUA rekomendasi kebijakan WAJIB realistis, dapat langsung dieksekusi oleh Pemda Kabupaten (Bupati, Bappeda, Dinas terkait, Camat, dan Kepala Desa) di Kalimantan dalam kerangka kewenangan dan kapasitas APBD kabupaten. Untuk Kabupaten Kapuas Hulu, gunakan konteks wilayah lokal yang tepat seperti Putussibau, perbatasan Badau, kawasan Danau Sentarum, Semitau, Jongkong, Selimbau, Silat Hilir, atau Embaloh (jangan keliru menyebut ibu kota kabupaten lain seperti Nanga Pinoh yang berada di Kabupaten Melawi).
@@ -84,7 +84,7 @@ Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
   "headline": "Satu kalimat simpulan eksekutif tajam (maksimal 22 kata, tanpa nama tokoh/konsultan)",
   "executiveSummaryParagraph": "Satu paragraf ringkas (2-3 kalimat) yang merangkum capaian terbaru, arah perubahan historis, dan posisi Kapuas Hulu secara presisi.",
   "roslingFactfulness": "Pembacaan fakta empiris yang membedah tren nyata dan WAJIB membandingkan posisi Kabupaten Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat, rata-rata Provinsi Kalimantan Barat, dan angka Nasional secara proporsional.",
-  "feynmanAnalogy": "Penjelasan kontekstual menggunakan analogi kehidupan sehari-hari masyarakat Kalimantan agar makna angka statistik langsung mudah dipahami warga maupun pejabat daerah.",
+  "feynmanAnalogy": "Penjelasan super sederhana dengan bahasa sehari-hari untuk orang awam (seperti menjelaskan langsung ke warga umum atau anak sekolah agar langsung paham apa arti angka dan tren ini bagi kehidupan mereka sehari-hari, tanpa istilah statistik yang rumit; TIDAK harus dipaksakan memakai analogi atau perumpamaan, cukup lugas, hangat, dan langsung mengena).",
   "mckinseyRecommendations": [
     {
       "title": "Judul Program Aksi Pemda 1 (Realistis & Siap Dilaksanakan OPD Kabupaten)",

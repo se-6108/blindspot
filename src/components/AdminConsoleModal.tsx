@@ -81,6 +81,7 @@ interface AdminConsoleModalProps {
     password: string
   ) => Promise<{ ok: boolean; error?: string }>;
   onAdminSignOut: () => Promise<void>;
+  onRefreshAdminAccess?: () => Promise<boolean>;
   onSaveIndicator: (
     indicator: StrategicIndicator,
     isNew: boolean
@@ -185,6 +186,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
   onClose,
   onAdminSignIn,
   onAdminSignOut,
+  onRefreshAdminAccess,
   onSaveIndicator,
   onDeleteIndicator,
   onSaveArticle,
@@ -260,6 +262,8 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
   const [isPingingKeepAlive, setIsPingingKeepAlive] = useState(false);
   const [keepAliveResult, setKeepAliveResult] = useState<KeepAlivePingResult | null>(null);
   const [copiedKeepAliveUrl, setCopiedKeepAliveUrl] = useState(false);
+  const [copiedAdminSql, setCopiedAdminSql] = useState(false);
+  const [isCheckingAdminAccess, setIsCheckingAdminAccess] = useState(false);
 
   const handleTestKeepAlive = async () => {
     setIsPingingKeepAlive(true);
@@ -877,21 +881,75 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
 
               {user && !isAdmin ? (
                 <div className="space-y-4">
-                  <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-1.5">
+                  <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-extrabold text-amber-800 dark:text-amber-300">
                       <AlertCircle className="w-4 h-4 shrink-0" />
                       <span>Akun Belum Terdaftar sebagai Admin</span>
                     </div>
                     <p className="text-xs text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
-                      Anda masuk sebagai <strong>{user.email}</strong>, namun akun ini belum memiliki hak akses pada tabel <code className="font-mono-tabular">public.admins</code> di Supabase.
+                      Anda masuk sebagai <strong>{user.email}</strong>, namun email ini belum didaftarkan di tabel <code className="font-mono-tabular">public.admins</code> di Supabase. Jalankan perintah SQL singkat ini sekali saja di <strong>Supabase Dashboard → SQL Editor</strong>:
                     </p>
+                    <pre className="p-3 rounded-lg bg-[#0F172A] text-sky-200 text-[11px] font-mono-tabular overflow-x-auto leading-relaxed select-all">
+{`INSERT INTO public.admins (user_id, email, role)
+SELECT id, email, 'admin'
+FROM auth.users
+WHERE lower(email) = lower('${(user.email || '').replace(/'/g, "''")}')
+ON CONFLICT (user_id) DO NOTHING;`}
+                    </pre>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const sql = `INSERT INTO public.admins (user_id, email, role)\nSELECT id, email, 'admin'\nFROM auth.users\nWHERE lower(email) = lower('${(user.email || '').replace(/'/g, "''")}')\nON CONFLICT (user_id) DO NOTHING;`;
+                          try {
+                            await navigator.clipboard.writeText(sql);
+                            setCopiedAdminSql(true);
+                            setTimeout(() => setCopiedAdminSql(false), 2000);
+                          } catch {
+                            // clipboard blocked
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-200/80 dark:bg-amber-900/70 text-amber-950 dark:text-amber-100 hover:bg-amber-300/80 transition-colors cursor-pointer"
+                      >
+                        {copiedAdminSql ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>SQL Disalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin SQL</span>
+                          </>
+                        )}
+                      </button>
+
+                      {onRefreshAdminAccess && (
+                        <button
+                          type="button"
+                          disabled={isCheckingAdminAccess}
+                          onClick={async () => {
+                            setIsCheckingAdminAccess(true);
+                            try {
+                              await onRefreshAdminAccess();
+                            } finally {
+                              setIsCheckingAdminAccess(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0284C7] hover:bg-sky-700 text-white disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isCheckingAdminAccess ? 'animate-spin' : ''}`} />
+                          <span>{isCheckingAdminAccess ? 'Memeriksa...' : 'Cek Ulang Akses'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2.5">
                     <button
                       type="button"
                       onClick={onAdminSignOut}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#141414] dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 transition-colors cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#141414] dark:bg-slate-800 hover:bg-neutral-800 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                     >
                       <LogOut className="w-4 h-4" />
                       <span>Keluar &amp; Ganti Akun</span>

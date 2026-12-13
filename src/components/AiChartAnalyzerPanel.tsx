@@ -205,11 +205,11 @@ export const AiChartAnalyzerPanel: React.FC<AiChartAnalyzerPanelProps> = ({
               </p>
             </section>
 
-            {/* Row 2: Gambaran Kontekstual */}
+            {/* Row 2: Penjelasan Sederhana (Bahasa Awam) */}
             <section className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#0F172A] border border-neutral-200/90 dark:border-slate-800 space-y-2">
               <div className="flex items-center gap-2 text-xs font-extrabold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
                 <Lightbulb className="w-4 h-4 shrink-0" />
-                <span>2. Gambaran Kontekstual</span>
+                <span>2. Penjelasan Sederhana (Bahasa Awam)</span>
               </div>
               <p className="text-[13px] sm:text-sm text-neutral-800 dark:text-slate-200 leading-relaxed">
                 {analysis.feynmanAnalogy}
