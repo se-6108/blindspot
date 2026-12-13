@@ -68,7 +68,7 @@ jobs:
 
           for fn in "${FUNCTIONS[@]}"; do
             echo "Deploying Edge Function: ${fn}..."
-            supabase functions deploy "${fn}" --project-ref "${PROJECT_REF}" --no-verify-jwt --use-api
+            supabase functions deploy "${fn}" --remote="${PROJECT_REF}" --no-verify-jwt --use-api --yes
             echo "| \`${fn}\` | Deployed |" >> "$GITHUB_STEP_SUMMARY"
           done
 
