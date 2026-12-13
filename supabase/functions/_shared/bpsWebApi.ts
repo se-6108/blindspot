@@ -34,7 +34,10 @@ export function getBpsPortalInfo(domain: string): { name: string; portalUrl: str
 }
 
 export function getBpsApiKey(): string | null {
-  const key = Deno.env.get('BPS_API_KEY')?.trim();
+  const key = (Deno.env.get('BPS_API_KEY') || '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
   if (!key || key === 'MY_BPS_API_KEY' || key.length < 8) {
     return null;
   }

@@ -23,25 +23,26 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ success: false, error: 'Method tidak diizinkan.' }, 405, corsHeaders);
   }
 
+  const url = new URL(req.url);
+  const action = clampString(url.searchParams.get('action'), 32) || 'status';
+
+  if (action === 'status') {
+    return jsonResponse(
+      {
+        configured: Boolean(getBpsApiKey()),
+        provider: 'BPS Web API v1 (webapi.bps.go.id)',
+      },
+      200,
+      corsHeaders
+    );
+  }
+
   const auth = await requireAdmin(req, corsHeaders);
   if (!auth.ok && auth.errorResponse) {
     return auth.errorResponse;
   }
 
   try {
-    const url = new URL(req.url);
-    const action = clampString(url.searchParams.get('action'), 32) || 'status';
-
-    if (action === 'status') {
-      return jsonResponse(
-        {
-          configured: Boolean(getBpsApiKey()),
-          provider: 'BPS Web API v1 (webapi.bps.go.id)',
-        },
-        200,
-        corsHeaders
-      );
-    }
 
     if (!getBpsApiKey()) {
       return jsonResponse(

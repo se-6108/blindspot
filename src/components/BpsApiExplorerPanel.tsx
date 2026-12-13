@@ -20,6 +20,7 @@ import {
   NewIndicatorScrapeResult,
 } from '../types';
 import { apiFetch } from '../lib/apiClient';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 interface BpsApiExplorerPanelProps {
   defaultDomain?: string;
@@ -37,6 +38,8 @@ export const BpsApiExplorerPanel: React.FC<BpsApiExplorerPanelProps> = ({
   onSelectAsNewIndicator,
 }) => {
   const [apiConfigured, setApiConfigured] = useState<boolean | null>(null);
+  const [statusError, setStatusError] = useState<string>('');
+  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
   const [domain, setDomain] = useState<string>(defaultDomain);
   const [modelTab, setModelTab] = useState<BpsModelTab>('var');
   const [keyword, setKeyword] = useState<string>('');
@@ -59,19 +62,35 @@ export const BpsApiExplorerPanel: React.FC<BpsApiExplorerPanelProps> = ({
     setDomain(defaultDomain);
   }, [defaultDomain]);
 
+  const checkBpsApiStatus = async () => {
+    setIsCheckingStatus(true);
+    setStatusError('');
+    try {
+      const res = await apiFetch('/api/bps/status');
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setApiConfigured(null);
+        setStatusError(
+          data?.error ||
+            `Gagal memeriksa status Web API BPS (HTTP ${res.status}). Pastikan Anda login sebagai Admin dan Edge Function bps-proxy sudah ter-deploy.`
+        );
+        return;
+      }
+      setApiConfigured(Boolean(data?.configured));
+    } catch {
+      setApiConfigured(null);
+      setStatusError(
+        isSupabaseConfigured
+          ? 'Tidak dapat terhubung ke Edge Function bps-proxy di Supabase (CORS/jaringan). Pastikan workflow "Deploy Supabase Edge Functions" di GitHub Actions sudah dijalankan dan hijau.'
+          : 'Tidak dapat terhubung ke server lokal untuk memeriksa status Web API BPS.'
+      );
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    apiFetch('/api/bps/status')
-      .then((r) => r.json())
-      .then((d) => {
-        if (active) setApiConfigured(Boolean(d?.configured));
-      })
-      .catch(() => {
-        if (active) setApiConfigured(false);
-      });
-    return () => {
-      active = false;
-    };
+    checkBpsApiStatus();
   }, []);
 
   const regionObj =
@@ -323,27 +342,63 @@ export const BpsApiExplorerPanel: React.FC<BpsApiExplorerPanelProps> = ({
           </div>
         </div>
 
-        {apiConfigured === true ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Web API BPS Aktif
-          </span>
-        ) : apiConfigured === false ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-            <AlertTriangle className="w-3.5 h-3.5" />
-            Perlu Secret BPS_API_KEY
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {apiConfigured === true ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Web API BPS Aktif
+            </span>
+          ) : apiConfigured === false ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Perlu Secret BPS_API_KEY
+            </span>
+          ) : statusError ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Koneksi Edge Function Bermasalah
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={checkBpsApiStatus}
+            disabled={isCheckingStatus}
+            title="Periksa ulang koneksi Web API BPS"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-neutral-100 dark:bg-slate-800 hover:bg-neutral-200 dark:hover:bg-slate-700 text-neutral-700 dark:text-slate-200 border border-neutral-200 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3 h-3 ${isCheckingStatus ? 'animate-spin' : ''}`} />
+            <span>Cek Ulang</span>
+          </button>
+        </div>
       </div>
 
+      {/* Real connection/CORS error notice */}
+      {statusError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 space-y-1">
+          <p className="font-extrabold">Gagal terhubung ke layanan Web API BPS</p>
+          <p className="leading-relaxed">{statusError}</p>
+        </div>
+      )}
+
       {/* Setup notice when BPS_API_KEY is not yet configured */}
-      {apiConfigured === false && (
+      {apiConfigured === false && !statusError && (
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-950 dark:text-amber-200 space-y-1">
           <p className="font-extrabold">
-            Aktifkan koneksi langsung Web API BPS di Settings &gt; Secrets
+            {isSupabaseConfigured
+              ? 'Aktifkan koneksi Web API BPS di Supabase Edge Functions → Secrets'
+              : 'Mode Pratinjau Lokal — Secret BPS_API_KEY belum tersedia di server lokal'}
           </p>
           <p className="leading-relaxed">
-            Tambahkan variabel secret bernama <code className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 font-mono font-bold">BPS_API_KEY</code> berisi API Key BPS Anda pada panel <strong>Settings &gt; Secrets</strong>, lalu muat ulang. Kunci disimpan aman di sisi server dan tidak pernah diekspos ke browser.
+            {isSupabaseConfigured ? (
+              <>
+                Tambahkan variabel secret bernama <code className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 font-mono font-bold">BPS_API_KEY</code> berisi API Key BPS Anda pada <strong>Supabase Dashboard → Edge Functions → Secrets</strong> (tanpa tanda kutip), lalu klik <strong>Cek Ulang</strong>.
+              </>
+            ) : (
+              <>
+                Saat ini Anda membuka mode pratinjau lokal tanpa koneksi Supabase. Untuk memakai <code className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 font-mono font-bold">BPS_API_KEY</code> yang sudah dipasang di Supabase Secrets, buka halaman <strong>/admin</strong> pada situs live GitHub Pages Anda.
+              </>
+            )}
           </p>
         </div>
       )}
