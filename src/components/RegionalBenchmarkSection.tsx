@@ -8,6 +8,7 @@ import {
   BarChart3,
   CalendarRange,
   CheckSquare,
+  Download,
   GitCommitHorizontal,
   Info,
   LineChart,
@@ -20,17 +21,22 @@ import {
   MultiRegionMetricDataset,
   REGION_COLOR_PALETTE,
 } from '../data/kapuasHulu6108Data';
-import { StrategicIndicator } from '../types';
+import { AiChartAnalysisResult, StrategicIndicator } from '../types';
 import {
   evaluateChangeConnotation,
   formatIndonesianDate,
 } from '../utils/dateUtils';
+import { downloadRegionalBenchmarkCardPng } from '../utils/exportUtils';
 import { AiChartAnalyzerPanel } from './AiChartAnalyzerPanel';
 
 interface RegionalBenchmarkSectionProps {
   indicators: StrategicIndicator[];
   benchmarkMetrics: MultiRegionMetricDataset[];
+  brandName?: string;
+  subBrand?: string;
+  isDarkMode?: boolean;
   isAdmin: boolean;
+  onShowToast?: (message: string) => void;
   onSelectIndicator: (indicator: StrategicIndicator) => void;
   onOpenAdminScraper?: (statId?: string) => void;
 }
@@ -65,7 +71,11 @@ export const RegionalBenchmarkSection: React.FC<
 > = ({
   indicators,
   benchmarkMetrics,
+  brandName = 'BLINDSPOT',
+  subBrand = "Revealing the facts you didn't see coming.",
+  isDarkMode,
   isAdmin,
+  onShowToast,
   onSelectIndicator,
   onOpenAdminScraper,
 }) => {
@@ -104,6 +114,9 @@ export const RegionalBenchmarkSection: React.FC<
   const [selectedAiStatIds, setSelectedAiStatIds] = useState<string[]>(() =>
     benchmarkMetrics.slice(0, 2).map((m) => m.statistic_id)
   );
+  const [benchmarkAiAnalysis, setBenchmarkAiAnalysis] =
+    useState<AiChartAnalysisResult | null>(null);
+  const [includeAiInCardPng, setIncludeAiInCardPng] = useState<boolean>(false);
 
   // Build unified per-region, per-year data matrix from benchmarkMetrics + live indicators
   const syncedMetrics: EnrichedBenchmarkMetric[] = useMemo(() => {
@@ -693,9 +706,9 @@ export const RegionalBenchmarkSection: React.FC<
                 key={metric.statistic_id}
                 className="bg-gradient-to-b from-white via-white to-[#FAFAFA] dark:from-[#111827] dark:via-[#111827] dark:to-[#0F172A] border border-neutral-200/95 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-[0_4px_0_0_rgba(15,23,42,0.06),0_10px_24px_-6px_rgba(15,23,42,0.08)]"
               >
-                {/* Card Header */}
+                {/* Card Header + Per-Chart PNG Download Button */}
                 <div className="pb-3 border-b border-neutral-200/80 dark:border-slate-800 flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <h3
                       onClick={() =>
                         khIndicator && onSelectIndicator(khIndicator)
@@ -726,6 +739,66 @@ export const RegionalBenchmarkSection: React.FC<
                         : 'Semakin tinggi semakin baik'}
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const withAi = Boolean(
+                        includeAiInCardPng && benchmarkAiAnalysis
+                      );
+                      const multiSeriesData = checkedRegionCodes.map((code) => {
+                        const pal = REGION_COLOR_PALETTE[code];
+                        const ym = metric.yearlyByRegion[code] || {};
+                        return {
+                          code,
+                          shortName: pal?.shortName || code,
+                          hex: pal?.hex || '#0284C7',
+                          values: multiYears.map((yr) =>
+                            typeof ym[yr] === 'number' ? ym[yr] : null
+                          ),
+                        };
+                      });
+
+                      downloadRegionalBenchmarkCardPng({
+                        statisticId: metric.statistic_id,
+                        title: metric.title,
+                        unit: metric.unit,
+                        decimals: metric.decimals,
+                        directionSemantics: metric.direction_semantics,
+                        sourceNote: metric.sourceNote,
+                        yearMode:
+                          periodViewMode === 'single_year' ? '1Y' : 'MULTI',
+                        selectedYear: displayYear,
+                        singleYearRows: activeRows.map((r) => ({
+                          code: r.code,
+                          shortName: r.shortName,
+                          hex: r.hex,
+                          val: r.val,
+                        })),
+                        multiYears,
+                        multiSeries: multiSeriesData,
+                        brandName,
+                        subBrand,
+                        isDarkMode,
+                        includeAiAnalysis: withAi,
+                        aiAnalysis: withAi ? benchmarkAiAnalysis : null,
+                      });
+                      onShowToast?.(
+                        withAi
+                          ? `PNG HD + Analisis AI diunduh: ${metric.title}`
+                          : `PNG HD grafik diunduh: ${metric.title}`
+                      );
+                    }}
+                    title={
+                      includeAiInCardPng && benchmarkAiAnalysis
+                        ? `Unduh grafik ${metric.title} + Analisis AI (PNG HD)`
+                        : `Unduh grafik ${metric.title} (PNG HD)`
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 hover:bg-[#0284C7] text-[#0284C7] dark:text-sky-300 hover:text-white border border-sky-200/90 dark:border-sky-800 text-[11px] font-extrabold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>PNG</span>
+                  </button>
                 </div>
 
                 {/* =========================================================
@@ -1588,6 +1661,26 @@ export const RegionalBenchmarkSection: React.FC<
               );
             })}
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors select-none ${
+                benchmarkAiAnalysis
+                  ? 'bg-sky-50/90 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800 text-[#0284C7] dark:text-sky-300 cursor-pointer'
+                  : 'bg-white dark:bg-slate-800/60 border-neutral-200 dark:border-slate-700 text-neutral-400 dark:text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(includeAiInCardPng && benchmarkAiAnalysis)}
+                disabled={!benchmarkAiAnalysis}
+                onChange={(e) => setIncludeAiInCardPng(e.target.checked)}
+                className="accent-[#0284C7] w-3.5 h-3.5 rounded cursor-pointer disabled:cursor-not-allowed"
+              />
+              <span>
+                Sertakan Analisis AI saat mengunduh PNG satuan grafik wilayah di atas
+              </span>
+            </label>
+          </div>
         </div>
 
         {/* Embedded AI Analisator Panel in Perbandingan Wilayah */}
@@ -1623,6 +1716,10 @@ export const RegionalBenchmarkSection: React.FC<
           officialNotes={Array.from(
             new Set(activeAiMetrics.map((m) => m.sourceNote))
           ).join(' · ')}
+          onAnalysisChange={(res) => {
+            setBenchmarkAiAnalysis(res);
+            if (res) setIncludeAiInCardPng(true);
+          }}
         />
       </div>
     </section>

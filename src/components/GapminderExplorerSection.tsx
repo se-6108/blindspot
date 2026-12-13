@@ -15,7 +15,7 @@ import {
   KALBAR_MULTI_REGION_BENCHMARKS,
   REGION_COLOR_PALETTE,
 } from '../data/kapuasHulu6108Data';
-import { StrategicIndicator } from '../types';
+import { AiChartAnalysisResult, StrategicIndicator } from '../types';
 import {
   evaluateChangeConnotation,
   formatIndonesianDate,
@@ -28,6 +28,8 @@ interface GapminderExplorerSectionProps {
   indicators: StrategicIndicator[];
   brandName?: string;
   subBrand?: string;
+  isDarkMode?: boolean;
+  onShowToast?: (message: string) => void;
   onSelectIndicator: (indicator: StrategicIndicator) => void;
 }
 
@@ -119,6 +121,8 @@ export const GapminderExplorerSection: React.FC<
   indicators,
   brandName = 'BLINDSPOT',
   subBrand = "Revealing the facts you didn't see coming.",
+  isDarkMode,
+  onShowToast,
   onSelectIndicator,
 }) => {
   const [primaryId, setPrimaryId] = useState<string>(
@@ -129,6 +133,9 @@ export const GapminderExplorerSection: React.FC<
   const [animProgress, setAnimProgress] = useState<number>(5);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [trendAiAnalysis, setTrendAiAnalysis] =
+    useState<AiChartAnalysisResult | null>(null);
+  const [includeAiInPng, setIncludeAiInPng] = useState<boolean>(true);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -333,6 +340,7 @@ export const GapminderExplorerSection: React.FC<
       : 'Semua Periode';
 
   const handleExportTrendPng = () => {
+    const withAi = Boolean(includeAiInPng && trendAiAnalysis);
     downloadCorrelationTrendPng({
       primaryInd,
       secondaryInd,
@@ -344,7 +352,15 @@ export const GapminderExplorerSection: React.FC<
       brandName,
       subBrand,
       timeWindowLabel,
+      isDarkMode,
+      includeAiAnalysis: withAi,
+      aiAnalysis: withAi ? trendAiAnalysis : null,
     });
+    onShowToast?.(
+      withAi
+        ? 'PNG HD Tren Korelasi + Analisis AI diunduh.'
+        : 'PNG HD Tren Korelasi diunduh.'
+    );
   };
 
   // Point 8: Smart Label Decimation for Long Time-Series
@@ -402,15 +418,43 @@ export const GapminderExplorerSection: React.FC<
               </span>
             </div>
 
-            {/* Point 1: Export Eksplorasi Tren to PNG */}
-            <button
-              type="button"
-              onClick={handleExportTrendPng}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold text-white bg-[#141414] dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
-            >
-              <Download className="w-3.5 h-3.5 text-sky-400 dark:text-white" />
-              <span>Unduh PNG Korelasi</span>
-            </button>
+            {/* Export Eksplorasi Tren to PNG + Optional Include AI Toggle */}
+            <div className="inline-flex flex-wrap items-center gap-2">
+              <label
+                title={
+                  trendAiAnalysis
+                    ? 'Centang untuk mencetak kartu Analisis AI di dalam gambar PNG'
+                    : 'Klik tombol Analisis AI di bawah terlebih dahulu untuk menyertakan analisis AI di PNG'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors select-none ${
+                  trendAiAnalysis
+                    ? 'bg-sky-50/90 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800 text-[#0284C7] dark:text-sky-300 cursor-pointer'
+                    : 'bg-neutral-50 dark:bg-slate-800/70 border-neutral-200 dark:border-slate-700 text-neutral-400 dark:text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(includeAiInPng && trendAiAnalysis)}
+                  disabled={!trendAiAnalysis}
+                  onChange={(e) => setIncludeAiInPng(e.target.checked)}
+                  className="accent-[#0284C7] w-3.5 h-3.5 rounded cursor-pointer disabled:cursor-not-allowed"
+                />
+                <span>Sertakan Analisis AI</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={handleExportTrendPng}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 transition-colors cursor-pointer whitespace-nowrap shadow-[0_3px_0_0_rgba(3,105,161,0.35)]"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  {includeAiInPng && trendAiAnalysis
+                    ? 'Unduh PNG + AI'
+                    : 'Unduh PNG Tren'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1102,17 +1146,22 @@ export const GapminderExplorerSection: React.FC<
                 </p>
               </div>
 
-              <div className="pt-2.5 border-t border-neutral-200/80 dark:border-slate-800 flex items-center justify-between text-[11px] text-neutral-500 dark:text-slate-400">
+              <div className="pt-3 border-t border-neutral-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1 truncate">
-                  <FileText className="w-3 h-3 text-[#0284C7] shrink-0" />
-                  <span className="truncate">Rujukan Resmi BPS</span>
+                  <FileText className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                  <span className="truncate font-semibold">Rujukan Resmi BPS</span>
                 </span>
                 <button
                   type="button"
                   onClick={handleExportTrendPng}
-                  className="font-extrabold text-[#0284C7] dark:text-sky-400 hover:underline cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0284C7] hover:bg-sky-700 text-white text-[11px] font-extrabold transition-colors cursor-pointer shadow-xs shrink-0"
                 >
-                  Unduh PNG →
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    {includeAiInPng && trendAiAnalysis
+                      ? 'Unduh PNG + AI'
+                      : 'Unduh PNG'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1151,6 +1200,7 @@ export const GapminderExplorerSection: React.FC<
               : `Bandingkan korelasi ${primaryInd.name} dan ${secondaryInd.name} Kabupaten Kapuas Hulu terhadap kabupaten tetangga di Kalimantan Barat, Provinsi Kalimantan Barat, dan Nasional.`;
           })()}
           officialNotes={`${primaryInd.notes} | ${secondaryInd.notes}`}
+          onAnalysisChange={setTrendAiAnalysis}
         />
       </div>
     </section>

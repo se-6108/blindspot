@@ -67,6 +67,87 @@
   }
 }
 
+@keyframes blindspot-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.blindspot-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: blindspot-marquee 38s linear infinite;
+  will-change: transform;
+}
+
+.blindspot-marquee-wrapper:hover .blindspot-marquee-track,
+.blindspot-marquee-wrapper:focus-within .blindspot-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blindspot-marquee-track {
+    animation: none;
+  }
+}
+
+.morphic-glare-card {
+  position: relative;
+  isolation: isolate;
+}
+
+.morphic-glare-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    420px circle at 100% 0%,
+    rgba(56, 189, 248, 0.14),
+    rgba(255, 255, 255, 0) 62%
+  );
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.morphic-glare-card:hover::before {
+  opacity: 1;
+}
+
+.morphic-glare-sweep {
+  position: absolute;
+  inset: -20% -60%;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0) 34%,
+    rgba(255, 255, 255, 0.55) 48%,
+    rgba(186, 230, 253, 0.35) 53%,
+    rgba(255, 255, 255, 0) 66%
+  );
+  transform: translateX(-115%) skewX(-16deg);
+  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.dark .morphic-glare-sweep {
+  background: linear-gradient(
+    115deg,
+    rgba(56, 189, 248, 0) 34%,
+    rgba(125, 211, 252, 0.16) 48%,
+    rgba(255, 255, 255, 0.1) 53%,
+    rgba(56, 189, 248, 0) 66%
+  );
+}
+
+.morphic-glare-card:hover .morphic-glare-sweep {
+  transform: translateX(115%) skewX(-16deg);
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -75,6 +156,17 @@
     display: block !important;
   }
   body {
+    background: #ffffff !important;
+    color: #141414 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .article-print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
     background: #ffffff !important;
     color: #141414 !important;
   }

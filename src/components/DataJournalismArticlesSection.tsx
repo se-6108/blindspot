@@ -1,31 +1,44 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Edit3,
   FileText,
+  Link2,
   Plus,
+  Printer,
+  Radio,
   Search,
+  Share2,
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import { CATEGORY_THEME_MAP } from '../data/kapuasHulu6108Data';
+import { resolveAssetUrl } from '../lib/apiClient';
+import { buildArticleShareUrl, syncArticleUrlParam } from '../lib/router';
 import {
   DataJournalismArticle,
   IndicatorCategory,
   StrategicIndicator,
 } from '../types';
 import { formatIndonesianDate } from '../utils/dateUtils';
-import { resolveAssetUrl } from '../lib/apiClient';
+import { downloadArticlePng } from '../utils/exportUtils';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 
 interface DataJournalismArticlesSectionProps {
   articles: DataJournalismArticle[];
   indicators: StrategicIndicator[];
+  brandName?: string;
+  subBrand?: string;
+  isDarkMode?: boolean;
   isAdmin: boolean;
+  initialArticleId?: string | null;
+  onShowToast?: (message: string) => void;
   onSelectIndicator: (indicator: StrategicIndicator) => void;
   onOpenAdminArticleEditor: (article: DataJournalismArticle | null) => void;
 }
@@ -107,19 +120,35 @@ export const DataJournalismArticlesSection: React.FC<
 > = ({
   articles,
   indicators,
+  brandName = 'BLINDSPOT',
+  subBrand = "Revealing the facts you didn't see coming.",
+  isDarkMode,
   isAdmin,
+  initialArticleId,
+  onShowToast,
   onSelectIndicator,
   onOpenAdminArticleEditor,
 }) => {
-  const [selectedArticleId, setSelectedArticleId] = useState<string>(
-    articles[0]?.id || ''
-  );
+  const [selectedArticleId, setSelectedArticleId] = useState<string>(() => {
+    if (initialArticleId && articles.some((a) => a.id === initialArticleId)) {
+      return initialArticleId;
+    }
+    return articles[0]?.id || '';
+  });
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<
     'ALL' | IndicatorCategory
   >('ALL');
   const [selectedYear, setSelectedYear] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const readerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (initialArticleId && articles.some((a) => a.id === initialArticleId)) {
+      setSelectedArticleId(initialArticleId);
+    }
+  }, [initialArticleId, articles]);
 
   const featuredArticle = useMemo(
     () => articles.find((a) => a.is_featured) || articles[0],
@@ -170,7 +199,40 @@ export const DataJournalismArticlesSection: React.FC<
     filteredArticles[0] ||
     articles[0];
 
+  useEffect(() => {
+    if (activeArticle?.id) {
+      syncArticleUrlParam(activeArticle.id);
+    }
+  }, [activeArticle?.id]);
+
   if (!activeArticle) return null;
+
+  const shareUrl = buildArticleShareUrl(activeArticle.id);
+  const whatsappShareText = [
+    `*${activeArticle.title}*`,
+    '',
+    activeArticle.standfirst,
+    '',
+    `Baca selengkapnya di ${brandName}:`,
+    shareUrl,
+  ].join('\n');
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(whatsappShareText)}`;
+
+  const handleCopyArticleLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      onShowToast?.('Tautan artikel berhasil disalin.');
+      window.setTimeout(() => setCopiedLink(false), 2200);
+    } catch {
+      onShowToast?.('Salin tautan dari bilah alamat browser Anda.');
+    }
+  };
+
+  const handleJumpToArticle = (articleId: string) => {
+    setSelectedArticleId(articleId);
+    readerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const embeddedIndicator =
     indicators.find((i) => i.id === activeArticle.primary_indicator_id) ||
@@ -210,12 +272,74 @@ export const DataJournalismArticlesSection: React.FC<
       ? `${smoothCurve} L ${chartPts[chartPts.length - 1].x.toFixed(1)} ${areaBaseY} L ${chartPts[0].x.toFixed(1)} ${areaBaseY} Z`
       : '';
 
+  const marqueeItems = useMemo(() => {
+    if (articles.length === 0) return [];
+    // Repeat items so the seamless -50% infinite loop always fills wide monitors
+    const minLoop = articles.length < 4 ? [...articles, ...articles, ...articles] : articles;
+    return [...minLoop, ...minLoop];
+  }, [articles]);
+
   return (
     <section className="space-y-6">
       {/* =====================================================================
+          0. AUTO-SCROLLING EDITORIAL RUNNING NEWS TICKER (MARQUEE)
+         ===================================================================== */}
+      {marqueeItems.length > 0 && (
+        <div className="no-print bg-[#141414] dark:bg-[#0F172A] border border-neutral-800 dark:border-slate-800 rounded-2xl overflow-hidden shadow-[0_6px_20px_-6px_rgba(15,23,42,0.28)] flex items-stretch">
+          <div className="shrink-0 bg-[#B80000] text-white px-3.5 sm:px-4 py-2.5 flex items-center gap-2 z-10 shadow-[4px_0_16px_rgba(0,0,0,0.3)]">
+            <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
+            <span className="text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+              Sorotan Berita
+            </span>
+          </div>
+
+          <div className="blindspot-marquee-wrapper relative flex-1 overflow-hidden flex items-center py-2.5">
+            <div className="blindspot-marquee-track items-center">
+              {marqueeItems.map((art, idx) => {
+                const isCurrent = art.id === activeArticle.id;
+                const artTheme = CATEGORY_THEME_MAP[art.category];
+                return (
+                  <button
+                    key={`${art.id}-${idx}`}
+                    type="button"
+                    onClick={() => handleJumpToArticle(art.id)}
+                    className={`inline-flex items-center gap-2.5 px-5 text-xs transition-colors cursor-pointer whitespace-nowrap group ${
+                      isCurrent
+                        ? 'text-sky-300 font-extrabold'
+                        : 'text-slate-200 hover:text-white font-semibold'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: artTheme.bgHex }}
+                    />
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      {art.kicker}
+                    </span>
+                    <span className="group-hover:underline underline-offset-4">
+                      {art.title}
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-mono-tabular">
+                      ({formatIndonesianDate(art.published_date)})
+                    </span>
+                    <span
+                      className="ml-3 text-slate-600 select-none"
+                      aria-hidden="true"
+                    >
+                      ◆
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
           1. ARCHIVE CONTROL BAR & FEATURED STORY BANNER
          ===================================================================== */}
-      <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-5 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_10px_24px_-6px_rgba(15,23,42,0.06)] space-y-4">
+      <div className="no-print bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-5 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_10px_24px_-6px_rgba(15,23,42,0.06)] space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-neutral-200/80 dark:border-slate-800">
           <div className="flex items-center gap-3">
             <span className="inline-block w-2.5 h-6 rounded-full bg-[#B80000] shrink-0" />
@@ -435,9 +559,12 @@ export const DataJournalismArticlesSection: React.FC<
       </div>
 
       {/* =====================================================================
-          2. MAIN EDITORIAL LONGFORM READER (Full Light & Dark Mode Contrast)
+          2. MAIN EDITORIAL LONGFORM READER (Full Light & Dark Mode Contrast + Print PDF)
          ===================================================================== */}
-      <article className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-6 sm:p-10 lg:p-12 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_14px_32px_-8px_rgba(15,23,42,0.08)]">
+      <article
+        ref={readerRef}
+        className="article-print-sheet bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-6 sm:p-10 lg:p-12 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_14px_32px_-8px_rgba(15,23,42,0.08)] scroll-mt-28"
+      >
         <div className="max-w-3xl mx-auto space-y-8">
           {/* Article Masthead Header */}
           <header className="space-y-4 pb-6 border-b border-neutral-200/80 dark:border-slate-800">
@@ -456,7 +583,7 @@ export const DataJournalismArticlesSection: React.FC<
                 <button
                   type="button"
                   onClick={() => onOpenAdminArticleEditor(activeArticle)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#0284C7] dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 cursor-pointer"
+                  className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#0284C7] dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>Edit Artikel Ini</span>
@@ -472,7 +599,7 @@ export const DataJournalismArticlesSection: React.FC<
               {activeArticle.standfirst}
             </p>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-neutral-500 dark:text-slate-400">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 text-xs text-neutral-500 dark:text-slate-400">
               <div className="flex items-center gap-3">
                 <FayadhBpsAvatar sizeClass="w-12 h-12" />
                 <div>
@@ -484,6 +611,71 @@ export const DataJournalismArticlesSection: React.FC<
                     {activeArticle.read_time}
                   </div>
                 </div>
+              </div>
+
+              {/* Export (PNG & PDF) + Share (Copy Link & WhatsApp) Action Bar */}
+              <div className="no-print flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadArticlePng({
+                      article: activeArticle,
+                      primaryIndicator: embeddedIndicator,
+                      shareUrl,
+                      brandName,
+                      subBrand,
+                      isDarkMode,
+                    });
+                    onShowToast?.('Infografis artikel PNG HD diunduh.');
+                  }}
+                  title="Unduh artikel sebagai gambar PNG HD siap bagikan"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0284C7] hover:bg-sky-700 text-white text-[11px] font-extrabold transition-colors cursor-pointer shadow-2xs"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PNG</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  title="Cetak atau Simpan Artikel sebagai PDF"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-100 dark:bg-slate-800 hover:bg-neutral-200 dark:hover:bg-slate-700 text-[#141414] dark:text-slate-100 border border-neutral-200/90 dark:border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-neutral-600 dark:text-slate-300" />
+                  <span>PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyArticleLink}
+                  title="Salin tautan langsung ke artikel ini"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-100 dark:bg-slate-800 hover:bg-neutral-200 dark:hover:bg-slate-700 text-[#141414] dark:text-slate-100 border border-neutral-200/90 dark:border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        Tersalin
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3.5 h-3.5 text-[#0284C7] dark:text-sky-400" />
+                      <span>Salin Link</span>
+                    </>
+                  )}
+                </button>
+
+                <a
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Bagikan artikel ini ke WhatsApp dengan pratinjau thumbnail"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold transition-colors shadow-2xs"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
               </div>
             </div>
           </header>

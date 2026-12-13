@@ -38,9 +38,11 @@ import {
   MultiRegionMetricDataset,
 } from './data/kapuasHulu6108Data';
 import {
+  getArticleIdFromUrl,
   isAdminPath,
   navigateToAdmin,
   navigateToHome,
+  syncArticleUrlParam,
 } from './lib/router';
 import {
   checkIsAdminUser,
@@ -333,10 +335,21 @@ function BlindspotDashboard() {
   const [isLoadingCloud, setIsLoadingCloud] = useState<boolean>(true);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
 
-  // Navigation & Mobile Sidebar Drawer State
-  const [activeView, setActiveView] = useState<NavViewId>('cards');
+  // Navigation & Mobile Sidebar Drawer State (auto-open articles when ?artikel= deep link is present)
+  const [deepLinkedArticleId, setDeepLinkedArticleId] = useState<string | null>(
+    () => getArticleIdFromUrl()
+  );
+  const [activeView, setActiveView] = useState<NavViewId>(() =>
+    getArticleIdFromUrl() ? 'articles' : 'cards'
+  );
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] =
     useState<boolean>(false);
+
+  useEffect(() => {
+    if (activeView !== 'articles') {
+      syncArticleUrlParam(null);
+    }
+  }, [activeView]);
 
   // Pinned Priority Indicators persisted in localStorage
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
@@ -403,6 +416,11 @@ function BlindspotDashboard() {
   useEffect(() => {
     const syncRoute = () => {
       setIsAdminPage(isAdminPath());
+      const artId = getArticleIdFromUrl();
+      if (artId && !isAdminPath()) {
+        setDeepLinkedArticleId(artId);
+        setActiveView('articles');
+      }
     };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
@@ -1444,19 +1462,19 @@ function BlindspotDashboard() {
       )}
 
       {/* =====================================================================
-          CLEAN PER-ROW FILTER BAR
+          STICKY FILTER BAR (ONLY ON INDIKATOR UTAMA TAB — prevents misleading exports on other tabs)
          ===================================================================== */}
-      {activeView !== 'articles' && (
-        <div className="px-4 sm:px-6 pt-5 no-print">
+      {activeView === 'cards' && (
+        <div className="sticky top-[62px] md:top-[106px] z-30 px-4 sm:px-6 pt-3 pb-1 no-print">
           <div className="max-w-7xl mx-auto">
-            <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl p-3 sm:p-4 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_10px_20px_-6px_rgba(15,23,42,0.06)] space-y-3">
-              {/* ROW 1: Segmented Category Tabs + Export Action Pill Group */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-100 dark:border-slate-800">
+            <div className="bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border border-neutral-200/95 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_24px_-8px_rgba(15,23,42,0.09)] space-y-2.5">
+              {/* ROW 1: Segmented Category Tabs + Export Action Group */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-neutral-100 dark:border-slate-800">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setSelectedCategory('ALL')}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       selectedCategory === 'ALL'
                         ? 'bg-[#141414] dark:bg-sky-600 text-white shadow-[0_2px_0_0_rgba(0,0,0,0.25)]'
                         : 'text-neutral-600 dark:text-slate-300 hover:text-[#141414] dark:hover:text-white hover:bg-neutral-100/80 dark:hover:bg-slate-800'
@@ -1484,7 +1502,7 @@ function BlindspotDashboard() {
                             ? { backgroundColor: theme.bgHex, color: '#ffffff' }
                             : undefined
                         }
-                        className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                           isSelected
                             ? 'shadow-[0_2px_0_0_rgba(15,23,42,0.2)]'
                             : 'text-neutral-600 dark:text-slate-300 hover:text-[#141414] dark:hover:text-white hover:bg-neutral-100/80 dark:hover:bg-slate-800'
@@ -1496,7 +1514,7 @@ function BlindspotDashboard() {
                   })}
                 </div>
 
-                {/* Unified Export Action Pill Group */}
+                {/* Unified Export Action Group for Indikator Utama */}
                 <div className="inline-flex items-center bg-[#F8FAFC] dark:bg-slate-800 p-1 rounded-xl border border-neutral-200/90 dark:border-slate-700 shrink-0">
                   <button
                     type="button"
@@ -1507,9 +1525,9 @@ function BlindspotDashboard() {
                         brandConfig,
                         isDarkMode
                       );
-                      showToast('Lembar PNG HD BLINDSPOT diunduh.');
+                      showToast('Lembar Indikator PNG HD diunduh.');
                     }}
-                    title="Unduh Lembar Indikator PNG"
+                    title="Unduh Lembar Kartu Indikator Utama (PNG)"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#141414] dark:text-slate-100 hover:bg-white dark:hover:bg-slate-700 hover:shadow-2xs rounded-lg transition-all cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 text-[#0284C7]" />
@@ -1528,7 +1546,7 @@ function BlindspotDashboard() {
                         filteredIndicators,
                         activeRegion.code
                       );
-                      showToast('CSV diunduh.');
+                      showToast('Data Indikator CSV diunduh.');
                     }}
                     title="Unduh CSV / Excel"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#141414] dark:text-slate-100 hover:bg-white dark:hover:bg-slate-700 hover:shadow-2xs rounded-lg transition-all cursor-pointer whitespace-nowrap"
@@ -1554,20 +1572,21 @@ function BlindspotDashboard() {
                 </div>
               </div>
 
-              {/* ROW 2: Region Dropdown, Period Dropdown, Search Input */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-                <div className="lg:col-span-5">
+              {/* ROW 2: Tightly Aligned Region Dropdown, Period Dropdown, & Search Input */}
+              <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+                <div className="w-full md:w-[270px] shrink-0">
                   <CustomDropdown
                     value={selectedRegionCode}
                     options={regionDropdownOptions}
                     onChange={(val) => setSelectedRegionCode(val)}
                     ariaLabel="Pilih Wilayah"
                     icon={<MapPin className="w-3.5 h-3.5 text-[#0284C7]" />}
-                    menuWidthClass="min-w-[260px]"
+                    className="w-full"
+                    menuWidthClass="w-full min-w-[260px]"
                   />
                 </div>
 
-                <div className="lg:col-span-3">
+                <div className="w-full md:w-[195px] shrink-0">
                   <CustomDropdown
                     value={selectedPeriodType}
                     options={PERIOD_OPTIONS}
@@ -1578,11 +1597,12 @@ function BlindspotDashboard() {
                     icon={
                       <Calendar className="w-3.5 h-3.5 text-neutral-500 dark:text-slate-400" />
                     }
-                    menuWidthClass="min-w-[180px]"
+                    className="w-full"
+                    menuWidthClass="w-full min-w-[190px]"
                   />
                 </div>
 
-                <div className="sm:col-span-2 lg:col-span-4 relative">
+                <div className="flex-1 min-w-0 relative">
                   <Search className="w-3.5 h-3.5 text-neutral-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
@@ -1654,12 +1674,12 @@ function BlindspotDashboard() {
         {activeView === 'trend' && (
           <GapminderExplorerSection
             indicators={
-              filteredIndicators.length > 1
-                ? filteredIndicators
-                : INITIAL_INDICATORS
+              indicators.length > 1 ? indicators : INITIAL_INDICATORS
             }
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
+            isDarkMode={isDarkMode}
+            onShowToast={showToast}
             onSelectIndicator={(ind) => setActiveDetailIndicator(ind)}
           />
         )}
@@ -1668,7 +1688,11 @@ function BlindspotDashboard() {
           <RegionalBenchmarkSection
             indicators={indicators}
             benchmarkMetrics={benchmarkMetrics}
+            brandName={brandConfig.brand_name}
+            subBrand={brandConfig.sub_brand}
+            isDarkMode={isDarkMode}
             isAdmin={isAdmin}
+            onShowToast={showToast}
             onSelectIndicator={(ind) => setActiveDetailIndicator(ind)}
             onOpenAdminScraper={(statId) => {
               openAdminWorkspace('scrape', { scrapeStatId: statId });
@@ -1680,7 +1704,12 @@ function BlindspotDashboard() {
           <DataJournalismArticlesSection
             articles={visibleArticles}
             indicators={indicators}
+            brandName={brandConfig.brand_name}
+            subBrand={brandConfig.sub_brand}
+            isDarkMode={isDarkMode}
             isAdmin={isAdmin}
+            initialArticleId={deepLinkedArticleId}
+            onShowToast={showToast}
             onSelectIndicator={(ind) => setActiveDetailIndicator(ind)}
             onOpenAdminArticleEditor={(article) => {
               if (!isAdmin) return;

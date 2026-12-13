@@ -63,3 +63,43 @@ export function navigateToHome(): void {
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+export function getArticleIdFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const art = params.get('artikel') || params.get('article');
+    return art && art.trim() ? art.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildArticleShareUrl(articleId: string): string {
+  if (typeof window === 'undefined') {
+    return `https://se-6108.github.io/blindspot/?artikel=${encodeURIComponent(articleId)}`;
+  }
+  const basePath = getBasePath();
+  const origin = window.location.origin;
+  return `${origin}${basePath}?artikel=${encodeURIComponent(articleId)}`;
+}
+
+export function syncArticleUrlParam(articleId: string | null): void {
+  if (typeof window === 'undefined' || isAdminPath()) return;
+  try {
+    const url = new URL(window.location.href);
+    if (articleId) {
+      url.searchParams.set('artikel', articleId);
+    } else {
+      url.searchParams.delete('artikel');
+      url.searchParams.delete('article');
+    }
+    const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+    const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextRelative !== currentRelative) {
+      window.history.replaceState({}, '', nextRelative);
+    }
+  } catch {
+    // ignore URL update error
+  }
+}

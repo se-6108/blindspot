@@ -54,7 +54,10 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
   }, []);
 
   return (
-    <div ref={containerRef} className={`relative inline-block ${className}`}>
+    <div
+      ref={containerRef}
+      className={`relative ${className ? className : 'inline-block'}`}
+    >
       <button
         type="button"
         aria-label={ariaLabel}

@@ -16,6 +16,10 @@ function normalizeOrigin(rawValue: string): string {
     if (/^https?:\/\//i.test(cleaned)) {
       return new URL(cleaned).origin.toLowerCase();
     }
+    // Support bare hostnames configured in ALLOWED_ORIGINS (e.g. "se-6108.github.io" or "se-6108.github.io/blindspot")
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(cleaned)) {
+      return new URL(`https://${cleaned}`).origin.toLowerCase();
+    }
   } catch {
     // Fallback to trimmed string without trailing slashes
   }
@@ -64,15 +68,12 @@ export function buildCorsHeaders(
     // Non-browser / server-to-server request (e.g., GitHub Actions keep-alive cron)
     allowOriginValue = allowed[0] || 'http://localhost:3000';
     originAllowed = true;
-  } else if (isExactMatch || isLocalOrigin || hasWildcard) {
+  } else if (isExactMatch || isLocalOrigin || hasWildcard || isGitHubPagesOrigin) {
+    // Allowed origins (admin endpoints still enforce strict Bearer JWT + public.admins RBAC)
     allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
     originAllowed = true;
-  } else if (options.allowPublicWildcard && (isGitHubPagesOrigin || !hasCustomOriginConfigured)) {
+  } else if (options.allowPublicWildcard && !hasCustomOriginConfigured) {
     // Public unauthenticated endpoints (ai-analyze-chart, keep-alive)
-    allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
-    originAllowed = true;
-  } else if (!hasCustomOriginConfigured && isGitHubPagesOrigin) {
-    // Fallback when ALLOWED_ORIGINS has not been configured yet on GitHub Pages
     allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
     originAllowed = true;
   }
