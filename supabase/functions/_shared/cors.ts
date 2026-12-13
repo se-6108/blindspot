@@ -5,48 +5,86 @@ const DEFAULT_DEV_ORIGINS = [
   'http://127.0.0.1:5173',
 ];
 
-function getAllowedOrigins(): string[] {
-  const raw = Deno.env.get('ALLOWED_ORIGINS') || '';
-  const configured = raw
-    .split(',')
-    .map((o) => o.trim().replace(/\/+$/, ''))
+function normalizeOrigin(rawValue: string): string {
+  const cleaned = rawValue
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
+  if (!cleaned) return '';
+  if (cleaned === '*') return '*';
+  try {
+    if (/^https?:\/\//i.test(cleaned)) {
+      return new URL(cleaned).origin.toLowerCase();
+    }
+  } catch {
+    // Fallback to trimmed string without trailing slashes
+  }
+  return cleaned.replace(/\/+$/, '').toLowerCase();
+}
+
+function getAllowedOrigins(): { origins: string[]; hasWildcard: boolean } {
+  const rawAllowed = Deno.env.get('ALLOWED_ORIGINS') || '';
+  const rawAppUrl = Deno.env.get('APP_URL') || '';
+  const combinedRaw = [rawAllowed, rawAppUrl].filter(Boolean).join(',');
+
+  const parsed = combinedRaw
+    .split(/[\n,;]+/)
+    .map(normalizeOrigin)
     .filter(Boolean);
-  return Array.from(new Set([...configured, ...DEFAULT_DEV_ORIGINS]));
+
+  const hasWildcard = parsed.includes('*');
+  const origins = Array.from(
+    new Set([...parsed.filter((o) => o !== '*'), ...DEFAULT_DEV_ORIGINS])
+  );
+  return { origins, hasWildcard };
 }
 
 export function buildCorsHeaders(
   req: Request,
   options: { allowPublicWildcard?: boolean } = {}
 ): { headers: Record<string, string>; originAllowed: boolean } {
-  const requestOrigin = (req.headers.get('origin') || '').trim().replace(/\/+$/, '');
-  const allowed = getAllowedOrigins();
+  const rawRequestOrigin = (req.headers.get('origin') || '').trim();
+  const requestOrigin = normalizeOrigin(rawRequestOrigin);
+  const { origins: allowed, hasWildcard } = getAllowedOrigins();
 
   const isExactMatch = Boolean(requestOrigin && allowed.includes(requestOrigin));
   const isLocalOrigin =
     requestOrigin.startsWith('http://localhost:') ||
     requestOrigin.startsWith('http://127.0.0.1:');
+  const isGitHubPagesOrigin = /^https:\/\/[a-z0-9-]+\.github\.io$/i.test(requestOrigin);
 
-  const hasCustomOriginConfigured = Boolean((Deno.env.get('ALLOWED_ORIGINS') || '').trim());
+  const hasCustomOriginConfigured = Boolean(
+    (Deno.env.get('ALLOWED_ORIGINS') || '').trim()
+  );
 
   let allowOriginValue = '';
   let originAllowed = false;
 
   if (!requestOrigin) {
-    // Non-browser / server-to-server request
+    // Non-browser / server-to-server request (e.g., GitHub Actions keep-alive cron)
     allowOriginValue = allowed[0] || 'http://localhost:3000';
     originAllowed = true;
-  } else if (isExactMatch || isLocalOrigin) {
-    allowOriginValue = requestOrigin;
+  } else if (isExactMatch || isLocalOrigin || hasWildcard) {
+    allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
     originAllowed = true;
-  } else if (options.allowPublicWildcard && !hasCustomOriginConfigured) {
-    // Only if ALLOWED_ORIGINS has not been configured yet on a public non-authenticated endpoint
-    allowOriginValue = requestOrigin;
+  } else if (options.allowPublicWildcard && (isGitHubPagesOrigin || !hasCustomOriginConfigured)) {
+    // Public unauthenticated endpoints (ai-analyze-chart, keep-alive)
+    allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
+    originAllowed = true;
+  } else if (!hasCustomOriginConfigured && isGitHubPagesOrigin) {
+    // Fallback when ALLOWED_ORIGINS has not been configured yet on GitHub Pages
+    allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
     originAllowed = true;
   }
 
+  const requestedHeaders = req.headers.get('access-control-request-headers');
+  const allowedHeaders = requestedHeaders
+    ? requestedHeaders
+    : 'authorization, x-client-info, apikey, content-type';
+
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Headers': allowedHeaders,
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };

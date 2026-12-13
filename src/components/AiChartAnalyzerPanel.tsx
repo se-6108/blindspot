@@ -96,9 +96,14 @@ export const AiChartAnalyzerPanel: React.FC<AiChartAnalyzerPanelProps> = ({
 
       setAnalysis(data.analysis);
     } catch (err: any) {
+      const rawMessage = String(err?.message || '').trim();
+      const isNetworkOrCors =
+        !rawMessage ||
+        /failed to fetch|networkerror|load failed|fetch/i.test(rawMessage);
       setErrorMessage(
-        err?.message ||
-          'Gagal memuat analisis AI. Periksa koneksi lalu coba lagi.'
+        isNetworkOrCors
+          ? 'Gagal terhubung ke layanan Analisis AI (Supabase Edge Function). Pastikan workflow "Deploy Supabase Edge Functions" sudah berjalan hijau dan secret GEMINI_API_KEY atau GROQ_API_KEY sudah dipasang di Supabase.'
+          : rawMessage
       );
     } finally {
       setIsLoading(false);

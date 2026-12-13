@@ -118,10 +118,17 @@ export function sanitizeEditorialCopy(text: unknown, fallback = ''): string {
     .trim();
 }
 
+export function cleanEnvSecret(name: string): string {
+  return (Deno.env.get(name) || '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
+}
+
 export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
   const providers: ExternalProviderConfig[] = [];
 
-  const groqKey = Deno.env.get('GROQ_API_KEY')?.trim();
+  const groqKey = cleanEnvSecret('GROQ_API_KEY');
   if (groqKey && groqKey !== 'MY_GROQ_API_KEY') {
     providers.push({
       id: 'groq',
@@ -129,7 +136,7 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
       endpoint: 'https://api.groq.com/openai/v1/chat/completions',
       apiKey: groqKey,
       models: dedupeModels([
-        Deno.env.get('GROQ_MODEL'),
+        cleanEnvSecret('GROQ_MODEL'),
         'openai/gpt-oss-120b',
         'llama-3.3-70b-versatile',
         'qwen/qwen3-32b',
@@ -138,16 +145,16 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  const openRouterKey = Deno.env.get('OPENROUTER_API_KEY')?.trim();
+  const openRouterKey = cleanEnvSecret('OPENROUTER_API_KEY');
   if (openRouterKey && openRouterKey !== 'MY_OPENROUTER_API_KEY') {
-    const appUrl = Deno.env.get('APP_URL')?.trim() || 'https://blindspot.kapuashulu.id';
+    const appUrl = cleanEnvSecret('APP_URL') || 'https://blindspot.kapuashulu.id';
     providers.push({
       id: 'openrouter',
       label: 'OpenRouter',
       endpoint: 'https://openrouter.ai/api/v1/chat/completions',
       apiKey: openRouterKey,
       models: dedupeModels([
-        Deno.env.get('OPENROUTER_MODEL'),
+        cleanEnvSecret('OPENROUTER_MODEL'),
         'deepseek/deepseek-chat-v3-0324:free',
         'meta-llama/llama-3.3-70b-instruct:free',
         'google/gemma-3-27b-it:free',
@@ -159,18 +166,18 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  const cerebrasKey = Deno.env.get('CEREBRAS_API_KEY')?.trim();
+  const cerebrasKey = cleanEnvSecret('CEREBRAS_API_KEY');
   if (cerebrasKey && cerebrasKey !== 'MY_CEREBRAS_API_KEY') {
     providers.push({
       id: 'cerebras',
       label: 'Cerebras',
       endpoint: 'https://api.cerebras.ai/v1/chat/completions',
       apiKey: cerebrasKey,
-      models: dedupeModels([Deno.env.get('CEREBRAS_MODEL'), 'llama-3.3-70b']),
+      models: dedupeModels([cleanEnvSecret('CEREBRAS_MODEL'), 'llama-3.3-70b']),
     });
   }
 
-  const deepseekKey = Deno.env.get('DEEPSEEK_API_KEY')?.trim();
+  const deepseekKey = cleanEnvSecret('DEEPSEEK_API_KEY');
   if (deepseekKey && deepseekKey !== 'MY_DEEPSEEK_API_KEY') {
     providers.push({
       id: 'deepseek',
@@ -181,7 +188,7 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  const openaiKey = Deno.env.get('OPENAI_API_KEY')?.trim();
+  const openaiKey = cleanEnvSecret('OPENAI_API_KEY');
   if (openaiKey && openaiKey !== 'MY_OPENAI_API_KEY') {
     providers.push({
       id: 'openai',
@@ -192,9 +199,9 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  const customKey = Deno.env.get('EXTERNAL_AI_API_KEY')?.trim();
-  const customBaseUrl = Deno.env.get('EXTERNAL_AI_BASE_URL')?.trim();
-  const customModel = Deno.env.get('EXTERNAL_AI_MODEL')?.trim();
+  const customKey = cleanEnvSecret('EXTERNAL_AI_API_KEY');
+  const customBaseUrl = cleanEnvSecret('EXTERNAL_AI_BASE_URL');
+  const customModel = cleanEnvSecret('EXTERNAL_AI_MODEL');
   if (customKey && customBaseUrl && customModel && isSafeHttpsEndpoint(customBaseUrl)) {
     const normalizedEndpoint = customBaseUrl.endsWith('/chat/completions')
       ? customBaseUrl
@@ -335,7 +342,11 @@ export async function runSmartAiCascade(
     }
   }
 
-  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
+  const geminiKey = cleanEnvSecret('GEMINI_API_KEY');
+  if (configuredExternal.length === 0 && (!geminiKey || geminiKey === 'MY_GEMINI_API_KEY')) {
+    throw new Error('NO_AI_KEY_CONFIGURED');
+  }
+
   if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
     const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
     for (const model of geminiModels) {

@@ -16,7 +16,6 @@ import {
   Moon,
   Printer,
   Search,
-  Settings,
   Sun,
   X,
 } from 'lucide-react';
@@ -38,6 +37,11 @@ import {
   KALBAR_MULTI_REGION_BENCHMARKS,
   MultiRegionMetricDataset,
 } from './data/kapuasHulu6108Data';
+import {
+  isAdminPath,
+  navigateToAdmin,
+  navigateToHome,
+} from './lib/router';
 import {
   checkIsAdminUser,
   isSupabaseConfigured,
@@ -378,10 +382,10 @@ function BlindspotDashboard() {
   >('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Modals & Toast
+  // Full-Page /admin Route, Modals & Toast
+  const [isAdminPage, setIsAdminPage] = useState<boolean>(() => isAdminPath());
   const [activeDetailIndicator, setActiveDetailIndicator] =
     useState<StrategicIndicator | null>(null);
-  const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
     'indicators' | 'scrape' | 'articles' | 'branding' | 'cloud'
   >('indicators');
@@ -395,6 +399,44 @@ function BlindspotDashboard() {
   const [isPresentationModeOpen, setIsPresentationModeOpen] =
     useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsAdminPage(isAdminPath());
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  const openAdminWorkspace = (
+    tab: 'indicators' | 'scrape' | 'articles' | 'branding' | 'cloud',
+    options?: {
+      indicator?: StrategicIndicator | null;
+      article?: DataJournalismArticle | null;
+      scrapeStatId?: string;
+    }
+  ) => {
+    setEditingIndicator(options?.indicator ?? null);
+    setEditingArticle(options?.article ?? null);
+    setAdminInitialScrapeStatId(options?.scrapeStatId);
+    setAdminInitialTab(tab);
+    setActiveDetailIndicator(null);
+    setIsMobileSidebarOpen(false);
+    setIsAdminPage(true);
+    navigateToAdmin();
+  };
+
+  const closeAdminWorkspace = () => {
+    setEditingIndicator(null);
+    setEditingArticle(null);
+    setAdminInitialScrapeStatId(undefined);
+    setIsAdminPage(false);
+    navigateToHome();
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1124,6 +1166,49 @@ function BlindspotDashboard() {
     }
   };
 
+  if (isAdminPage) {
+    return (
+      <>
+        <AdminConsoleModal
+          isOpen={true}
+          user={user}
+          isAdmin={isAdmin}
+          authReady={authReady}
+          isDarkMode={isDarkMode}
+          onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
+          indicators={indicators}
+          benchmarkMetrics={benchmarkMetrics}
+          articles={visibleArticles}
+          regions={regions}
+          brandConfig={brandConfig}
+          initialEditIndicator={editingIndicator}
+          initialEditArticle={editingArticle}
+          initialTab={adminInitialTab}
+          initialScrapeStatId={adminInitialScrapeStatId}
+          isSyncingCloud={isSyncingCloud}
+          onClose={closeAdminWorkspace}
+          onAdminSignIn={handleAdminSignIn}
+          onAdminSignOut={handleAdminSignOut}
+          onSaveIndicator={handleSaveIndicator}
+          onDeleteIndicator={handleDeleteIndicator}
+          onSaveArticle={handleSaveArticle}
+          onDeleteArticle={handleDeleteArticle}
+          onSaveBrandConfig={handleSaveBrandConfig}
+          onSeedKapuasHuluToCloud={handleSeedKapuasHuluToCloud}
+          onApplyScrapedUpdates={handleApplyScrapedUpdatesToMainIndicators}
+          onResetBenchmarks={handleResetDefaultBenchmarks}
+        />
+
+        {toastMessage && (
+          <div className="fixed bottom-4 right-4 z-50 bg-[#141414] dark:bg-sky-600 text-white px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 text-xs font-bold no-print">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-white shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F3F5F8] dark:bg-[#0B0F19] text-[#141414] dark:text-slate-100 flex flex-col transition-colors duration-200">
       {/* =====================================================================
@@ -1166,7 +1251,7 @@ function BlindspotDashboard() {
             </a>
           </div>
 
-          {/* Right: Dark/Light Mode Switch (Point 9) + Presentation Mode + Admin */}
+          {/* Right: Dark/Light Mode Switch + Presentation Mode (Admin button removed from public UI; accessible via /admin) */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -1200,20 +1285,6 @@ function BlindspotDashboard() {
             >
               <Maximize2 className="w-3.5 h-3.5" />
               <span>Mode Presentasi</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setEditingIndicator(null);
-                setEditingArticle(null);
-                setAdminInitialTab('indicators');
-                setIsAdminModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#141414] dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_2px_0_0_rgba(0,0,0,0.3)]"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span>{user ? 'Admin Aktif' : 'Admin'}</span>
             </button>
           </div>
         </div>
@@ -1333,7 +1404,7 @@ function BlindspotDashboard() {
               </div>
             </div>
 
-            <div className="p-4 border-t border-neutral-200 dark:border-slate-800 space-y-2 bg-[#F8FAFC] dark:bg-slate-900">
+            <div className="p-4 border-t border-neutral-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900">
               <button
                 type="button"
                 onClick={() => {
@@ -1344,20 +1415,6 @@ function BlindspotDashboard() {
               >
                 <Maximize2 className="w-4 h-4" />
                 <span>Mode Presentasi Rapat</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileSidebarOpen(false);
-                  setEditingArticle(null);
-                  setAdminInitialTab('articles');
-                  setIsAdminModalOpen(true);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#B80000] hover:bg-red-800 cursor-pointer"
-              >
-                <Settings className="w-4 h-4" />
-                <span>Tulis / Kelola Artikel</span>
               </button>
             </div>
           </div>
@@ -1563,9 +1620,7 @@ function BlindspotDashboard() {
                     onTogglePin={handleTogglePin}
                     onSelectDetail={(item) => setActiveDetailIndicator(item)}
                     onEditIndicator={(item) => {
-                      setEditingIndicator(item);
-                      setAdminInitialTab('indicators');
-                      setIsAdminModalOpen(true);
+                      openAdminWorkspace('indicators', { indicator: item });
                     }}
                   />
                 ))}
@@ -1594,9 +1649,7 @@ function BlindspotDashboard() {
             isAdmin={isAdmin}
             onSelectIndicator={(ind) => setActiveDetailIndicator(ind)}
             onOpenAdminScraper={(statId) => {
-              setAdminInitialScrapeStatId(statId);
-              setAdminInitialTab('scrape');
-              setIsAdminModalOpen(true);
+              openAdminWorkspace('scrape', { scrapeStatId: statId });
             }}
           />
         )}
@@ -1609,9 +1662,7 @@ function BlindspotDashboard() {
             onSelectIndicator={(ind) => setActiveDetailIndicator(ind)}
             onOpenAdminArticleEditor={(article) => {
               if (!isAdmin) return;
-              setEditingArticle(article || null);
-              setAdminInitialTab('articles');
-              setIsAdminModalOpen(true);
+              openAdminWorkspace('articles', { article: article || null });
             }}
           />
         )}
@@ -1657,9 +1708,7 @@ function BlindspotDashboard() {
           );
         }}
         onEditIndicator={(ind) => {
-          setEditingIndicator(ind);
-          setAdminInitialTab('indicators');
-          setIsAdminModalOpen(true);
+          openAdminWorkspace('indicators', { indicator: ind });
         }}
       />
 
@@ -1681,39 +1730,6 @@ function BlindspotDashboard() {
           });
           showToast(`PNG HD Slide diunduh: ${ind.name}`);
         }}
-      />
-
-      {/* Admin Cloud Modal */}
-      <AdminConsoleModal
-        isOpen={isAdminModalOpen}
-        user={user}
-        isAdmin={isAdmin}
-        indicators={indicators}
-        benchmarkMetrics={benchmarkMetrics}
-        articles={visibleArticles}
-        regions={regions}
-        brandConfig={brandConfig}
-        initialEditIndicator={editingIndicator}
-        initialEditArticle={editingArticle}
-        initialTab={adminInitialTab}
-        initialScrapeStatId={adminInitialScrapeStatId}
-        isSyncingCloud={isSyncingCloud}
-        onClose={() => {
-          setIsAdminModalOpen(false);
-          setEditingIndicator(null);
-          setEditingArticle(null);
-          setAdminInitialScrapeStatId(undefined);
-        }}
-        onAdminSignIn={handleAdminSignIn}
-        onAdminSignOut={handleAdminSignOut}
-        onSaveIndicator={handleSaveIndicator}
-        onDeleteIndicator={handleDeleteIndicator}
-        onSaveArticle={handleSaveArticle}
-        onDeleteArticle={handleDeleteArticle}
-        onSaveBrandConfig={handleSaveBrandConfig}
-        onSeedKapuasHuluToCloud={handleSeedKapuasHuluToCloud}
-        onApplyScrapedUpdates={handleApplyScrapedUpdatesToMainIndicators}
-        onResetBenchmarks={handleResetDefaultBenchmarks}
       />
 
       {toastMessage && (

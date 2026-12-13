@@ -165,11 +165,14 @@ Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
     );
   } catch (err) {
     console.error('Error in ai-analyze-chart:', err);
+    const isMissingKey =
+      err instanceof Error && err.message === 'NO_AI_KEY_CONFIGURED';
     return jsonResponse(
       {
         success: false,
-        error:
-          'Layanan analisis AI sedang sibuk atau API key AI belum diatur di Supabase Secrets. Silakan coba lagi beberapa saat lagi.',
+        error: isMissingKey
+          ? 'API Key AI belum dipasang di Supabase. Buka Supabase Dashboard -> Edge Functions -> Secrets, lalu tambahkan GEMINI_API_KEY atau GROQ_API_KEY.'
+          : 'Layanan analisis AI sedang sibuk atau API key AI tidak valid/habis kuota di Supabase Secrets. Silakan periksa dan coba lagi.',
       },
       503,
       corsHeaders

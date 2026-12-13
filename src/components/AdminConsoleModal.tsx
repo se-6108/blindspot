@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  ArrowLeft,
   BookOpen,
   Check,
   CheckCircle2,
@@ -18,14 +19,15 @@ import {
   Mail,
   Maximize2,
   Minimize2,
+  Moon,
   Plus,
   RefreshCw,
   Save,
   ShieldCheck,
   Sparkles,
   Square,
+  Sun,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
 import {
@@ -60,6 +62,9 @@ interface AdminConsoleModalProps {
   isOpen: boolean;
   user: User | null;
   isAdmin: boolean;
+  authReady?: boolean;
+  isDarkMode?: boolean;
+  onToggleDarkMode?: () => void;
   indicators: StrategicIndicator[];
   benchmarkMetrics: MultiRegionMetricDataset[];
   regions: RegionInfo[];
@@ -164,6 +169,9 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
   isOpen,
   user,
   isAdmin,
+  authReady = true,
+  isDarkMode = false,
+  onToggleDarkMode,
   indicators,
   benchmarkMetrics,
   regions,
@@ -190,6 +198,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     'indicators' | 'scrape' | 'articles' | 'branding' | 'cloud'
   >('indicators');
   const [isWideEditorMode, setIsWideEditorMode] = useState<boolean>(false);
+  const [localPreviewUnlocked, setLocalPreviewUnlocked] = useState<boolean>(false);
 
   // Supabase Email/Password Admin Auth Form State
   const [loginEmail, setLoginEmail] = useState<string>('');
@@ -763,262 +772,430 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     }
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl max-w-7xl w-full overflow-hidden shadow-2xl my-auto flex flex-col max-h-[94vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Blue Rule + Dark Header */}
-        <div className="h-1.5 w-full bg-[#0284C7] shrink-0" />
-        <div className="px-6 py-4 bg-[#0F172A] text-white flex items-center justify-between gap-4 shrink-0">
+  const canAccessWorkspace = isAdmin || (!isSupabaseConfigured && localPreviewUnlocked);
+
+  // =========================================================================
+  // FULL-PAGE AUTH CHECK LOADING STATE (/admin)
+  // =========================================================================
+  if (isSupabaseConfigured && !authReady) {
+    return (
+      <div className="min-h-screen bg-[#F3F5F8] dark:bg-[#0B0F19] text-[#141414] dark:text-slate-100 flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white dark:bg-[#111827] border border-neutral-200 dark:border-slate-800 rounded-2xl p-8 space-y-4">
           <div className="flex items-center gap-3">
-            <ShieldCheck className="w-6 h-6 text-[#38BDF8] shrink-0" />
+            <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 flex items-center justify-center text-[#0284C7] dark:text-sky-400">
+              <RefreshCw className="w-5 h-5 animate-spin" />
+            </div>
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-white">
-                Studio Redaksi & Panel Admin BLINDSPOT
-              </h2>
-              <p className="text-xs text-slate-300">
-                Manajemen Indikator Strategis, Ruang Penulisan Artikel Jurnalisme Data, & Konfigurasi Cloud
+              <h1 className="text-base font-extrabold text-[#141414] dark:text-white">
+                Memeriksa Sesi Admin...
+              </h1>
+              <p className="text-xs text-neutral-500 dark:text-slate-400">
+                Menghubungkan ke autentikasi Supabase
               </p>
             </div>
           </div>
+          <div className="space-y-2.5 animate-pulse pt-2">
+            <div className="h-10 rounded-xl bg-neutral-100 dark:bg-slate-800" />
+            <div className="h-10 rounded-xl bg-neutral-100 dark:bg-slate-800" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-          <div className="flex items-center gap-2">
-            {(activeTab === 'indicators' || activeTab === 'articles') && (
+  // =========================================================================
+  // DEDICATED FULL-PAGE ADMIN LOGIN GATE (/admin)
+  // =========================================================================
+  if (!canAccessWorkspace) {
+    return (
+      <div className="min-h-screen bg-[#F3F5F8] dark:bg-[#0B0F19] text-[#141414] dark:text-slate-100 flex flex-col transition-colors duration-200">
+        <header className="bg-white dark:bg-[#111827] border-b border-neutral-200 dark:border-slate-800">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#0F172A] dark:bg-sky-600 text-white flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-[#38BDF8] dark:text-white" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base font-black tracking-wider uppercase text-[#141414] dark:text-white truncate">
+                  {brandConfig.brand_name}
+                </div>
+                <div className="text-[11px] text-neutral-500 dark:text-slate-400 truncate">
+                  Portal Login Redaksi &amp; Admin
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {onToggleDarkMode && (
+                <button
+                  type="button"
+                  onClick={onToggleDarkMode}
+                  aria-label="Ubah Mode Gelap / Terang"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-neutral-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-neutral-700 dark:text-slate-200 hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isDarkMode ? (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="hidden sm:inline">Light</span>
+                    </>
+                  ) : (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-slate-700" />
+                      <span className="hidden sm:inline">Dark</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setIsWideEditorMode((prev) => !prev)}
-                title={
-                  isWideEditorMode
-                    ? 'Tampilkan daftar di samping'
-                    : 'Perluas area penulisan menjadi layar penuh'
-                }
-                className="hidden lg:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition-colors cursor-pointer"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-neutral-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#141414] dark:text-slate-100 hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors cursor-pointer whitespace-nowrap"
               >
-                {isWideEditorMode ? (
-                  <>
-                    <Minimize2 className="w-3.5 h-3.5" />
-                    <span>Tampilkan Daftar Samping</span>
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="w-3.5 h-3.5" />
-                    <span>Mode Fokus Editor Lebar</span>
-                  </>
-                )}
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Portal Publik</span>
               </button>
-            )}
+            </div>
+          </div>
+        </header>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Tutup Panel Admin"
-              className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+        <main className="flex-1 flex items-center justify-center px-4 py-10">
+          <div className="w-full max-w-md bg-white dark:bg-[#111827] border border-neutral-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+            <div className="h-1.5 w-full bg-[#0284C7]" />
+            <div className="p-6 sm:p-8 space-y-6">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0284C7] dark:text-sky-400">
+                  Akses Khusus Redaksi
+                </p>
+                <h1 className="text-xl sm:text-2xl font-extrabold text-[#141414] dark:text-white tracking-tight">
+                  Masuk ke Studio Admin
+                </h1>
+                <p className="text-xs sm:text-sm text-neutral-600 dark:text-slate-400 leading-relaxed">
+                  Kelola indikator strategis, verifikasi data BPS, artikel jurnalisme data, dan sinkronisasi database Supabase.
+                </p>
+              </div>
+
+              {user && !isAdmin ? (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-amber-800 dark:text-amber-300">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Akun Belum Terdaftar sebagai Admin</span>
+                    </div>
+                    <p className="text-xs text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+                      Anda masuk sebagai <strong>{user.email}</strong>, namun akun ini belum memiliki hak akses pada tabel <code className="font-mono-tabular">public.admins</code> di Supabase.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onAdminSignOut}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#141414] dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Keluar &amp; Ganti Akun</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-neutral-700 dark:text-slate-200 bg-neutral-100 dark:bg-slate-800 hover:bg-neutral-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Kembali</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleLoginSubmit} className="space-y-4">
+                  {!isSupabaseConfigured && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                      <p className="font-semibold">
+                        Mode Pratinjau Lokal: Variabel <code className="font-mono-tabular">VITE_SUPABASE_URL</code> dan <code className="font-mono-tabular">VITE_SUPABASE_ANON_KEY</code> belum diatur di lingkungan ini.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setLocalPreviewUnlocked(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-amber-950 dark:text-amber-100 bg-amber-200/80 dark:bg-amber-900/70 hover:bg-amber-300/80 transition-colors cursor-pointer"
+                      >
+                        <span>Buka Pratinjau Studio Lokal</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {authErrorMsg && (
+                    <div className="flex items-start gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 px-3.5 py-2.5 rounded-xl">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{authErrorMsg}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="admin-login-email" className={LABEL_CLASS}>
+                      Email Admin
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-neutral-400 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="admin-login-email"
+                        type="email"
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder="nama@domain.com"
+                        autoComplete="username"
+                        disabled={!isSupabaseConfigured || isSigningIn}
+                        className="w-full pl-10 pr-4 py-3 text-sm bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 rounded-xl text-[#141414] dark:text-slate-100 placeholder:text-neutral-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/15 transition-all disabled:opacity-60"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="admin-login-password" className={LABEL_CLASS}>
+                      Kata Sandi
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-neutral-400 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="admin-login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Masukkan password akun Supabase"
+                        autoComplete="current-password"
+                        disabled={!isSupabaseConfigured || isSigningIn}
+                        className="w-full pl-10 pr-10 py-3 text-sm bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 rounded-xl text-[#141414] dark:text-slate-100 placeholder:text-neutral-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/15 transition-all disabled:opacity-60"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!isSupabaseConfigured || isSigningIn}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 rounded-xl disabled:opacity-50 transition-colors cursor-pointer shadow-xs"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>{isSigningIn ? 'Memverifikasi Akun...' : 'Masuk ke Studio Admin'}</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // FULL-PAGE SPACIOUS ADMIN WORKSPACE (/admin — NO POPUP MODAL)
+  // =========================================================================
+  return (
+    <div className="min-h-screen bg-[#F3F5F8] dark:bg-[#0B1120] text-[#141414] dark:text-slate-100 flex flex-col transition-colors duration-200">
+      {/* Sticky Top Header + Navigation Tabs */}
+      <header className="sticky top-0 z-40 shadow-xs">
+        <div className="h-1 w-full bg-[#0284C7]" />
+        <div className="bg-[#0F172A] text-white border-b border-slate-800">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <ShieldCheck className="w-6 h-6 text-[#38BDF8] shrink-0" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs text-slate-400 font-semibold">
+                  <span className="uppercase tracking-wider">{brandConfig.brand_name}</span>
+                  <span>/</span>
+                  <span className="text-sky-300">Studio Redaksi Admin</span>
+                </div>
+                <h1 className="text-sm sm:text-base font-extrabold text-white truncate">
+                  Kelola Indikator, Scraper BPS &amp; Jurnalisme Data
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user?.email && (
+                <span className="hidden xl:inline-block text-xs font-medium text-slate-300 pr-2 border-r border-slate-700">
+                  {user.email}
+                </span>
+              )}
+
+              {(activeTab === 'indicators' || activeTab === 'articles') && (
+                <button
+                  type="button"
+                  onClick={() => setIsWideEditorMode((prev) => !prev)}
+                  title={
+                    isWideEditorMode
+                      ? 'Tampilkan daftar di samping'
+                      : 'Perluas area penulisan menjadi layar penuh'
+                  }
+                  className="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isWideEditorMode ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span>Tampilkan Daftar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Mode Fokus Editor</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {onToggleDarkMode && (
+                <button
+                  type="button"
+                  onClick={onToggleDarkMode}
+                  aria-label="Ubah Mode Gelap / Terang"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isDarkMode ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-slate-300" />
+                  )}
+                  <span className="hidden sm:inline">{isDarkMode ? 'Light' : 'Dark'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Portal Publik</span>
+              </button>
+
+              {user ? (
+                <button
+                  type="button"
+                  onClick={onAdminSignOut}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600/90 hover:bg-rose-600 text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setLocalPreviewUnlocked(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600/90 hover:bg-amber-600 text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Kunci Pratinjau</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Supabase Email/Password Auth Bar */}
-        <div className="px-6 py-3 bg-[#F8FAFC] dark:bg-slate-900 border-b border-neutral-200 dark:border-slate-800 space-y-2.5 shrink-0">
-          {user ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
-                <span className="font-extrabold text-[#141414] dark:text-white">
-                  {user.email}
-                </span>
-                <span aria-hidden="true" className="text-neutral-400">·</span>
-                <span
-                  className={
-                    isAdmin
-                      ? 'text-emerald-700 dark:text-emerald-300 font-bold bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800'
-                      : 'text-rose-700 dark:text-rose-300 font-bold bg-rose-50 dark:bg-rose-950/60 px-2.5 py-0.5 rounded-full border border-rose-200 dark:border-rose-800'
-                  }
-                >
-                  {isAdmin ? 'Admin Supabase Terverifikasi' : 'Mode Pengamat'}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={onAdminSignOut}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#141414] dark:text-slate-100 bg-white dark:bg-slate-800 border border-neutral-300 dark:border-slate-700 rounded-xl hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Keluar</span>
-              </button>
-            </div>
-          ) : (
-            <form
-              onSubmit={handleLoginSubmit}
-              className="flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        {/* Clean Horizontal Navigation Tabs */}
+        <div className="bg-white dark:bg-[#111827] border-b border-neutral-200 dark:border-slate-800">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-8 flex items-center gap-6 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('indicators');
+                setValidationError('');
+              }}
+              className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'indicators'
+                  ? 'border-[#0284C7] text-[#141414] dark:text-white'
+                  : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
+              }`}
             >
-              <div className="text-xs text-neutral-600 dark:text-slate-300 font-medium">
-                {isSupabaseConfigured ? (
-                  <span>
-                    Masuk dengan akun <strong className="text-[#141414] dark:text-white">Email &amp; Password Admin Supabase</strong> untuk menyimpan perubahan ke database PostgreSQL.
-                  </span>
-                ) : (
-                  <span className="text-amber-700 dark:text-amber-300 font-semibold">
-                    Mode Pratinjau Lokal: Atur <code className="font-mono-tabular">VITE_SUPABASE_URL</code> &amp; <code className="font-mono-tabular">VITE_SUPABASE_ANON_KEY</code> untuk mengaktifkan login &amp; penyimpanan Supabase.
-                  </span>
-                )}
-              </div>
+              Kelola Indikator ({indicators.length})
+            </button>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Mail className="w-3.5 h-3.5 text-neutral-400 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="email"
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="Email Admin"
-                    autoComplete="username"
-                    disabled={!isSupabaseConfigured || isSigningIn}
-                    className="pl-8 pr-3 py-1.5 w-48 sm:w-52 text-xs font-medium bg-white dark:bg-slate-800 border border-neutral-300 dark:border-slate-700 rounded-xl text-[#141414] dark:text-slate-100 placeholder:text-neutral-400 focus:outline-none focus:border-[#0284C7] disabled:opacity-60"
-                  />
-                </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('scrape');
+                setValidationError('');
+              }}
+              className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
+                activeTab === 'scrape'
+                  ? 'border-[#0284C7] text-[#141414] dark:text-white'
+                  : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
+              }`}
+            >
+              <Globe className="w-4 h-4 text-[#0284C7] dark:text-sky-400" />
+              <span>Scrape &amp; Verifikasi Data</span>
+            </button>
 
-                <div className="relative">
-                  <Lock className="w-3.5 h-3.5 text-neutral-400 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Password"
-                    autoComplete="current-password"
-                    disabled={!isSupabaseConfigured || isSigningIn}
-                    className="pl-8 pr-8 py-1.5 w-40 sm:w-44 text-xs font-medium bg-white dark:bg-slate-800 border border-neutral-300 dark:border-slate-700 rounded-xl text-[#141414] dark:text-slate-100 placeholder:text-neutral-400 focus:outline-none focus:border-[#0284C7] disabled:opacity-60"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('articles');
+                setValidationError('');
+              }}
+              className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
+                activeTab === 'articles'
+                  ? 'border-[#B80000] text-[#141414] dark:text-white'
+                  : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
+              }`}
+            >
+              <BookOpen className="w-4 h-4 text-[#B80000] dark:text-rose-400" />
+              <span>Studio Penulisan Artikel ({articles.length})</span>
+            </button>
 
-                <button
-                  type="submit"
-                  disabled={!isSupabaseConfigured || isSigningIn}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#0284C7] rounded-xl hover:bg-sky-700 disabled:opacity-50 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>{isSigningIn ? 'Memverifikasi...' : 'Masuk Admin'}</span>
-                </button>
-              </div>
-            </form>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('branding');
+                setValidationError('');
+              }}
+              className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'branding'
+                  ? 'border-[#0284C7] text-[#141414] dark:text-white'
+                  : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
+              }`}
+            >
+              Brand &amp; Tagline
+            </button>
 
-          {authErrorMsg && (
-            <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 px-3 py-2 rounded-xl">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{authErrorMsg}</span>
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('cloud');
+                setValidationError('');
+              }}
+              className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'cloud'
+                  ? 'border-[#0284C7] text-[#141414] dark:text-white'
+                  : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
+              }`}
+            >
+              Sinkronisasi Supabase
+            </button>
+          </div>
         </div>
+      </header>
 
-        {/* 4 Tabs including Kelola Artikel */}
-        <div className="px-6 border-b border-neutral-200 dark:border-slate-800 flex items-center gap-6 bg-white dark:bg-[#111827] overflow-x-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('indicators');
-              setValidationError('');
-            }}
-            className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'indicators'
-                ? 'border-[#0284C7] text-[#141414] dark:text-white'
-                : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
-            }`}
-          >
-            Kelola Indikator ({indicators.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('scrape');
-              setValidationError('');
-            }}
-            className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
-              activeTab === 'scrape'
-                ? 'border-[#0284C7] text-[#141414] dark:text-white'
-                : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
-            }`}
-          >
-            <Globe className="w-4 h-4 text-[#0284C7] dark:text-sky-400" />
-            <span>Scrape &amp; Verifikasi Data</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('articles');
-              setValidationError('');
-            }}
-            className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
-              activeTab === 'articles'
-                ? 'border-[#B80000] text-[#141414] dark:text-white'
-                : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
-            }`}
-          >
-            <BookOpen className="w-4 h-4 text-[#B80000] dark:text-rose-400" />
-            <span>Studio Penulisan Artikel ({articles.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('branding');
-              setValidationError('');
-            }}
-            className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'branding'
-                ? 'border-[#0284C7] text-[#141414] dark:text-white'
-                : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
-            }`}
-          >
-            Brand &amp; Tagline
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('cloud');
-              setValidationError('');
-            }}
-            className={`py-3.5 text-xs sm:text-sm font-extrabold border-b-[3px] transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'cloud'
-                ? 'border-[#0284C7] text-[#141414] dark:text-white'
-                : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
-            }`}
-          >
-            Sinkronisasi Supabase
-          </button>
-        </div>
-
-        {/* Scrollable Spacious Body */}
-        <div className="p-5 sm:p-7 overflow-y-auto flex-1 bg-[#F3F5F8] dark:bg-[#0B1120]">
+      {/* Spacious Full-Window Content Viewport */}
+      <main className="max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 flex-1">
           {/* =================================================================
               TAB 1: KELOLA INDIKATOR (Spacious, Comfortable Form Fields)
              ================================================================= */}
           {activeTab === 'indicators' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left Sidebar Directory (3 cols, hidden when Wide Editor Mode is active) */}
+              {/* Left Sticky Sidebar Directory (3 cols, hidden when Wide Editor Mode is active) */}
               {!isWideEditorMode && (
-                <div className="lg:col-span-4 xl:col-span-3 bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[680px] shadow-xs">
+                <div className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-[128px] bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[calc(100vh-156px)] shadow-xs">
                   <div className="p-4 bg-[#F8FAFC] dark:bg-slate-900 border-b border-neutral-200 dark:border-slate-800 flex items-center justify-between">
                     <span className="text-xs sm:text-sm font-extrabold text-[#141414] dark:text-white">
                       Daftar Indikator ({indicators.length})
@@ -1040,7 +1217,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
                         onClick={() => handleSelectIndicatorForEdit(ind)}
                         className={`w-full text-left p-3.5 text-xs transition-colors cursor-pointer ${
                           !isCreatingNew && formData.id === ind.id
-                            ? 'bg-sky-50/90 dark:bg-sky-950/50 border-l-4 border-[#0284C7]'
+                            ? 'bg-sky-50/90 dark:bg-sky-950/50 ring-1 ring-inset ring-sky-200 dark:ring-sky-800'
                             : 'hover:bg-neutral-50 dark:hover:bg-slate-800/70 text-neutral-700 dark:text-slate-300'
                         }`}
                       >
@@ -1528,9 +1705,9 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
              ================================================================= */}
           {activeTab === 'articles' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left Article Directory (Hidden when Wide Editor Mode is toggled) */}
+              {/* Left Sticky Article Directory (Hidden when Wide Editor Mode is toggled) */}
               {!isWideEditorMode && (
-                <div className="lg:col-span-4 xl:col-span-3 bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[720px] shadow-xs">
+                <div className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-[128px] bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[calc(100vh-156px)] shadow-xs">
                   <div className="p-4 bg-[#F8FAFC] dark:bg-slate-900 border-b border-neutral-200 dark:border-slate-800 flex items-center justify-between">
                     <span className="text-xs sm:text-sm font-extrabold text-[#141414] dark:text-white">
                       Arsip Artikel ({articles.length})
@@ -1552,7 +1729,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
                         onClick={() => handleSelectArticleForEdit(art)}
                         className={`w-full text-left p-3.5 text-xs transition-colors cursor-pointer ${
                           !isCreatingNewArticle && articleForm.id === art.id
-                            ? 'bg-red-50/70 dark:bg-rose-950/40 border-l-4 border-[#B80000]'
+                            ? 'bg-red-50/80 dark:bg-rose-950/40 ring-1 ring-inset ring-rose-200 dark:ring-rose-800'
                             : 'hover:bg-neutral-50 dark:hover:bg-slate-800/70 text-neutral-700 dark:text-slate-300'
                         }`}
                       >
@@ -2374,8 +2551,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
               </div>
             </div>
           )}
-        </div>
-      </div>
+      </main>
     </div>
   );
 };

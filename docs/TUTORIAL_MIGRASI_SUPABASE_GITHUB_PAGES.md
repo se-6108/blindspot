@@ -210,13 +210,12 @@ git push -u origin main
 
 Saat pertama kali dibuka, tabel Supabase masih kosong sehingga aplikasi menampilkan data bawaan lokal secara otomatis. Untuk mengisi database Supabase Anda dengan seluruh data awal Kapuas Hulu (16 wilayah, seluruh indikator strategis, artikel jurnalisme data, dan konfigurasi brand):
 
-1. Buka situs live Anda di `https://<USERNAME_GITHUB>.github.io/<NAMA_REPO>/`.
-2. Klik tombol **Admin** di pojok kanan atas.
-3. Login menggunakan **Email & Password** yang Anda buat pada Langkah 3.
-4. Masuk ke tab **Sinkronisasi Supabase** (tab paling kanan di Konsol Admin).
-5. Klik tombol **Sinkronkan Dataset & Artikel ke Supabase**.
-6. Tunggu beberapa detik hingga muncul notifikasi sukses.
-7. **Refresh browser** -> cek Supabase Dashboard -> **Table Editor** -> seluruh tabel (`regions`, `indicators`, `articles`, `brand_settings`) kini sudah terisi dan tersinkronisasi penuh!
+1. Buka halaman Admin khusus di `https://<USERNAME_GITHUB>.github.io/<NAMA_REPO>/admin` (tombol Admin disembunyikan dari halaman utama publik agar tampilan lebih bersih, dan halaman `/admin` tampil penuh tanpa pop-up agar pengelolaan data lebih lega).
+2. Login menggunakan **Email & Password** yang Anda buat pada Langkah 3.
+3. Masuk ke tab **Sinkronisasi Supabase** (tab paling kanan di Studio Admin).
+4. Klik tombol **Sinkronkan Dataset & Artikel ke Supabase**.
+5. Tunggu beberapa detik hingga muncul notifikasi sukses.
+6. **Refresh browser** -> cek Supabase Dashboard -> **Table Editor** -> seluruh tabel (`regions`, `indicators`, `articles`, `brand_settings`) kini sudah terisi dan tersinkronisasi penuh!
 
 ---
 
