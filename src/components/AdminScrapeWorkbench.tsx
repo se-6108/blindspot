@@ -22,6 +22,7 @@ import {
 import { ScrapedStagingItem, StrategicIndicator } from '../types';
 import { apiFetch } from '../lib/apiClient';
 import { BpsApiExplorerPanel } from './BpsApiExplorerPanel';
+import { CustomDropdown, DropdownOption } from './CustomDropdown';
 
 interface AdminScrapeWorkbenchProps {
   isAdmin: boolean;
@@ -101,8 +102,12 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
   onResetBenchmarks,
   onJumpToNewIndicatorScrape,
 }) => {
-  // Build unified list of scrapeable targets with true per-year DB maps: region_code -> { year -> value }
+  // Build unified list of scrapeable targets strictly synchronized with active DB indicators
   const scrapeTargets = useMemo(() => {
+    const benchmarkByStatId = new Map(
+      benchmarkMetrics.map((m) => [m.statistic_id, m])
+    );
+    const activeStatIds = new Set(indicators.map((ind) => ind.statistic_id));
     const seen = new Set<string>();
     const list: {
       statistic_id: string;
@@ -115,23 +120,24 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
       regionValues: Record<string, number>;
       regionYoYDelta: Record<string, number>;
       regionYearlyValues: Record<string, Record<string, number>>;
+      dbRegionCodes: string[];
       isMultiRegion: boolean;
     }[] = [];
 
+    // 1. Prioritize active indicators that also have multi-region benchmark matrices
     benchmarkMetrics.forEach((m) => {
+      if (activeStatIds.size > 0 && !activeStatIds.has(m.statistic_id)) return;
       seen.add(m.statistic_id);
       const nextVals = { ...m.regionValues };
       const nextDeltas = { ...m.regionYoYDelta };
       const baseYear = m.latestYear || '2025';
       const byRegionYearly: Record<string, Record<string, number>> = {};
 
-      // 1. Seed from baseline snapshot at baseYear
       Object.entries(m.regionValues).forEach(([regCode, val]) => {
         if (!byRegionYearly[regCode]) byRegionYearly[regCode] = {};
         byRegionYearly[regCode][baseYear] = val;
       });
 
-      // 2. Seed from persisted benchmark regionYearlyValues ([year][region_code])
       if (m.regionYearlyValues) {
         Object.entries(m.regionYearlyValues).forEach(([yr, regMap]) => {
           if (!/^\d{4}$/.test(yr)) return;
@@ -143,10 +149,11 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
         });
       }
 
-      // 3. Merge live StrategicIndicator per-year historical series (source of truth in Firestore)
       let newestDetectedYear = baseYear;
+      const dbCodes = new Set<string>();
       indicators.forEach((ind) => {
         if (ind.statistic_id === m.statistic_id) {
+          dbCodes.add(ind.region_code);
           if (!byRegionYearly[ind.region_code]) byRegionYearly[ind.region_code] = {};
           for (let i = 0; i < ind.historical_years.length; i++) {
             const hy = String(ind.historical_years[i] || '').trim();
@@ -180,10 +187,12 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
         regionValues: nextVals,
         regionYoYDelta: nextDeltas,
         regionYearlyValues: byRegionYearly,
+        dbRegionCodes: Array.from(dbCodes),
         isMultiRegion: true,
       });
     });
 
+    // 2. Include ALL remaining active indicators from database (so dropdown matches Kelola Indikator 100%)
     indicators.forEach((ind) => {
       if (seen.has(ind.statistic_id)) return;
       seen.add(ind.statistic_id);
@@ -191,9 +200,15 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
       const regVals: Record<string, number> = {};
       const regDeltas: Record<string, number> = {};
       const byRegionYearly: Record<string, Record<string, number>> = {};
+      const dbCodes = new Set<string>();
       let newestYr = ind.year || '2025';
 
+      // Prefer Kapuas Hulu (6108) record as primary display title if available
+      const primaryRecord =
+        matchingInds.find((m) => m.region_code === '6108') || matchingInds[0] || ind;
+
       matchingInds.forEach((mi) => {
+        dbCodes.add(mi.region_code);
         const val = parseFloat(mi.value);
         const delta = parseFloat(mi.changes_in_point);
         if (!Number.isNaN(val)) regVals[mi.region_code] = val;
@@ -213,23 +228,66 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
         }
       });
 
+      const bm = benchmarkByStatId.get(ind.statistic_id);
       list.push({
         statistic_id: ind.statistic_id,
-        title: ind.name,
-        unit: ind.unit,
-        decimals: 2,
-        releaseDate: ind.release_date,
-        sourceNote: ind.notes,
+        title: primaryRecord.name,
+        unit: primaryRecord.unit,
+        decimals: bm?.decimals ?? 2,
+        releaseDate: primaryRecord.release_date,
+        sourceNote: primaryRecord.notes,
         latestYear: newestYr,
         regionValues: regVals,
         regionYoYDelta: regDeltas,
         regionYearlyValues: byRegionYearly,
-        isMultiRegion: false,
+        dbRegionCodes: Array.from(dbCodes),
+        isMultiRegion: dbCodes.size > 1,
       });
     });
 
     return list;
   }, [benchmarkMetrics, indicators]);
+
+  const indicatorSelectOptions: DropdownOption[] = useMemo(
+    () =>
+      scrapeTargets.map((t) => {
+        const levels: string[] = [];
+        if (t.dbRegionCodes.includes('6108')) levels.push('Kapuas Hulu');
+        if (t.dbRegionCodes.includes('6100')) levels.push('Kalbar');
+        if (t.dbRegionCodes.includes('0000')) levels.push('Nasional');
+        const extraCount = Object.keys(t.regionYearlyValues).filter(
+          (c) => !['6108', '6100', '0000'].includes(c)
+        ).length;
+        const levelSummary =
+          levels.length > 0
+            ? `Di DB: ${levels.join(' · ')}${
+                extraCount > 0 ? ` + ${extraCount} Kab/Kota` : ''
+              }`
+            : 'Belum ada di DB';
+        return {
+          value: t.statistic_id,
+          label: `${t.title} (${t.unit})`,
+          sublabel: levelSummary,
+        };
+      }),
+    [scrapeTargets]
+  );
+
+  const scopeOptions: DropdownOption[] = useMemo(
+    () => [
+      {
+        value: 'core3',
+        label: '3 Level Utama (KH, Kalbar, RI)',
+        sublabel: 'Kab. Kapuas Hulu (6108), Prov. Kalbar (6100), Nasional (0000)',
+      },
+      {
+        value: 'kalbar16',
+        label: 'Semua 16 Wilayah',
+        sublabel: '14 Kab/Kota Kalbar + Provinsi + Nasional',
+      },
+    ],
+    []
+  );
 
   const [selectedStatId, setSelectedStatId] = useState<string>(
     initialStatId || scrapeTargets[0]?.statistic_id || 'stat_sos_kemiskinan_persen'
@@ -693,23 +751,21 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
           />
         )}
 
-        {/* Scrape Parameter Inputs */}
+        {/* Scrape Parameter Inputs (Non-sticky, clean rounded dropdowns matching active DB indicators) */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
           <div className="md:col-span-4">
             <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
-              Pilih Indikator
+              Pilih Indikator ({scrapeTargets.length} aktif di DB)
             </label>
-            <select
-              value={selectedStatId}
-              onChange={(e) => setSelectedStatId(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-bold text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
-            >
-              {scrapeTargets.map((t) => (
-                <option key={t.statistic_id} value={t.statistic_id}>
-                  {t.title} ({t.unit})
-                </option>
-              ))}
-            </select>
+            <CustomDropdown
+              value={activeTarget?.statistic_id || selectedStatId}
+              options={indicatorSelectOptions}
+              onChange={(val) => setSelectedStatId(val)}
+              ariaLabel="Pilih Indikator untuk Scrape BPS"
+              icon={<Database className="w-3.5 h-3.5 text-[#0284C7]" />}
+              className="w-full"
+              menuWidthClass="w-full min-w-[300px]"
+            />
           </div>
 
           <div className="md:col-span-3">
@@ -780,14 +836,14 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
             <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
               Cakupan Wilayah
             </label>
-            <select
+            <CustomDropdown
               value={scopeMode}
-              onChange={(e) => setScopeMode(e.target.value as 'core3' | 'kalbar16')}
-              className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-bold text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
-            >
-              <option value="core3">3 Utama (KH, Kalbar, RI)</option>
-              <option value="kalbar16">Semua 16 Wilayah</option>
-            </select>
+              options={scopeOptions}
+              onChange={(val) => setScopeMode(val as 'core3' | 'kalbar16')}
+              ariaLabel="Pilih Cakupan Wilayah Scrape"
+              className="w-full"
+              menuWidthClass="w-full min-w-[260px]"
+            />
           </div>
 
           <div className="md:col-span-1">
@@ -877,6 +933,79 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
             </span>
           )}
         </div>
+
+        {/* Live Data Availability & Leveling Status Strip for Selected Indicator */}
+        {activeTarget && (
+          <div className="rounded-xl bg-[#F8FAFC] dark:bg-slate-900/90 border border-neutral-200/90 dark:border-slate-800 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-600 dark:text-slate-300">
+                Status Ketersediaan Level di Database — {activeTarget.title}
+              </span>
+              <span className="text-[11px] text-neutral-500 dark:text-slate-400">
+                Level yang belum ada di DB akan <strong>otomatis dibuatkan kartu &amp; disimpan ke Supabase</strong> saat Anda klik Terapkan.
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+              {(
+                [
+                  { code: '6108', label: 'Kab. Kapuas Hulu (6108)', level: 'Kabupaten' },
+                  { code: '6100', label: 'Prov. Kalbar (6100)', level: 'Provinsi' },
+                  { code: '0000', label: 'Nasional (0000)', level: 'Nasional' },
+                ] as const
+              ).map((lvl) => {
+                const inDb = activeTarget.dbRegionCodes.includes(lvl.code);
+                const yrs = Object.keys(
+                  activeTarget.regionYearlyValues[lvl.code] || {}
+                ).sort();
+                const yearSpan =
+                  yrs.length > 1
+                    ? `${yrs[0]}–${yrs[yrs.length - 1]}`
+                    : yrs[0] || '';
+                return (
+                  <div
+                    key={lvl.code}
+                    className={`rounded-xl px-3 py-2 border flex items-center justify-between gap-2 ${
+                      inDb
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80'
+                        : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/80'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-[#141414] dark:text-white truncate">
+                        {lvl.label}
+                      </div>
+                      <div
+                        className={`text-[11px] font-semibold ${
+                          inDb
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {inDb
+                          ? `Ada di DB (${yearSpan || 'Aktif'}) → Update`
+                          : 'Belum ada → Otomatis dibuat'}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="rounded-xl px-3 py-2 border bg-white dark:bg-[#111827] border-neutral-200 dark:border-slate-700">
+                <div className="font-extrabold text-[#141414] dark:text-white">
+                  13 Kab/Kota Kalbar Lainnya
+                </div>
+                <div className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400">
+                  {
+                    Object.keys(activeTarget.regionYearlyValues).filter(
+                      (c) => !['6108', '6100', '0000'].includes(c)
+                    ).length
+                  }
+                  /13 wilayah terisi di matriks grafik
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Prominent Global Warning Banner (Unreleased Year or Low Confidence) */}

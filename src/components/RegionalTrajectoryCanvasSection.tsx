@@ -409,11 +409,11 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     [unifiedMetrics]
   );
 
-  // Build series geometry for interactive SVG canvas
-  const svgW = 920;
-  const svgH = 400;
-  const padL = 62;
-  const padR = 148;
+  // Build series geometry for interactive SVG canvas (generous right lane prevents label clipping)
+  const svgW = 980;
+  const svgH = 408;
+  const padL = 64;
+  const padR = 232;
   const padT = 36;
   const padB = 46;
   const plotW = svgW - padL - padR;
@@ -1224,7 +1224,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             )}
 
             {renderedSeries.labels.map((lbl) => {
-              const labelX = svgW - padR + 12;
+              const labelX = svgW - padR + 14;
               return (
                 <g key={`lbl-${lbl.code}`}>
                   <line
@@ -1233,7 +1233,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     x2={labelX - 4}
                     y2={lbl.y}
                     stroke={lbl.hex}
-                    strokeOpacity={0.35}
+                    strokeOpacity={0.4}
                     strokeWidth={1.1}
                   />
                   <text

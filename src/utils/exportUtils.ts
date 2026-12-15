@@ -2732,7 +2732,7 @@ export function downloadMultiRegionCanvasPng(params: {
   const spanY = maxYVal - minYVal || 1;
 
   const plotL = chartBoxX + 76;
-  const plotR = chartBoxX + chartBoxW - 154;
+  const plotR = chartBoxX + chartBoxW - 230;
   const plotT = chartBoxY + 40;
   const plotB = chartBoxY + chartBoxH - 54;
   const plotW = plotR - plotL;

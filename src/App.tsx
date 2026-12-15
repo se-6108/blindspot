@@ -971,10 +971,17 @@ function BlindspotDashboard() {
       });
     }
 
-    // 1. Update multi-region benchmark matrix (per-year storage + latest snapshot) & persist locally
+    const baseTemplateInd =
+      indicators.find(
+        (i) => i.statistic_id === statisticId && i.region_code === '6108'
+      ) || indicators.find((i) => i.statistic_id === statisticId);
+
+    // 1. Update (or auto-register) multi-region benchmark matrix & persist locally
     setBenchmarkMetrics((prev) => {
-      const next = prev.map((m) => {
+      let foundExisting = false;
+      const updatedList = prev.map((m) => {
         if (m.statistic_id !== statisticId) return m;
+        foundExisting = true;
 
         const baseYear = m.latestYear || '2025';
         const nextYearly: Record<string, Record<string, number>> = {};
@@ -1038,6 +1045,94 @@ function BlindspotDashboard() {
           regionYearlyValues: nextYearly,
         };
       });
+
+      const next = [...updatedList];
+      if (!foundExisting && baseTemplateInd) {
+        const nextYearly: Record<string, Record<string, number>> = {};
+
+        // Seed from any existing DB indicator rows sharing this statistic_id
+        indicators
+          .filter((i) => i.statistic_id === statisticId)
+          .forEach((indRow) => {
+            indRow.historical_years.forEach((yr, idx) => {
+              const cleanYr = String(yr || '').trim();
+              const val = Number(indRow.historical_values[idx]);
+              if (/^\d{4}$/.test(cleanYr) && Number.isFinite(val)) {
+                if (!nextYearly[cleanYr]) nextYearly[cleanYr] = {};
+                nextYearly[cleanYr][indRow.region_code] = val;
+              }
+            });
+            const headVal = parseFloat(indRow.value);
+            if (/^\d{4}$/.test(indRow.year) && !Number.isNaN(headVal)) {
+              if (!nextYearly[indRow.year]) nextYearly[indRow.year] = {};
+              if (nextYearly[indRow.year][indRow.region_code] === undefined) {
+                nextYearly[indRow.year][indRow.region_code] = headVal;
+              }
+            }
+          });
+
+        // Overlay scraped updates
+        Object.entries(yearlyUpdatesByRegion).forEach(([regCode, yearMap]) => {
+          Object.entries(yearMap).forEach(([yr, val]) => {
+            if (!nextYearly[yr]) nextYearly[yr] = {};
+            nextYearly[yr][regCode] = val;
+          });
+        });
+
+        const allSortedYears = Object.keys(nextYearly)
+          .filter((y) => /^\d{4}$/.test(y))
+          .sort();
+        const newestYear =
+          allSortedYears[allSortedYears.length - 1] || targetYear || '2025';
+        const nextRegionValues: Record<string, number> = {};
+        const nextRegionDeltas: Record<string, number> = {};
+
+        const allRegCodes = new Set<string>(Object.keys(yearlyUpdatesByRegion));
+        Object.values(nextYearly).forEach((regMap) => {
+          Object.keys(regMap).forEach((code) => allRegCodes.add(code));
+        });
+
+        let maxVal = 0;
+        allRegCodes.forEach((regCode) => {
+          const regYears = allSortedYears.filter(
+            (yr) => typeof nextYearly[yr]?.[regCode] === 'number'
+          );
+          if (regYears.length > 0) {
+            const latestRegYr = regYears[regYears.length - 1];
+            const latestVal = nextYearly[latestRegYr][regCode];
+            nextRegionValues[regCode] = latestVal;
+            if (Math.abs(latestVal) > maxVal) maxVal = Math.abs(latestVal);
+            if (regYears.length >= 2) {
+              const prevRegYr = regYears[regYears.length - 2];
+              const prevVal = nextYearly[prevRegYr][regCode];
+              nextRegionDeltas[regCode] = Number((latestVal - prevVal).toFixed(2));
+            } else if (updatedRegionDeltas[regCode] !== undefined) {
+              nextRegionDeltas[regCode] = updatedRegionDeltas[regCode];
+            }
+          }
+        });
+
+        const dirSem: 'higher_is_better' | 'lower_is_better' =
+          baseTemplateInd.direction_semantics === 'lower_is_better'
+            ? 'lower_is_better'
+            : 'higher_is_better';
+
+        next.push({
+          statistic_id: statisticId,
+          title: baseTemplateInd.name,
+          unit: baseTemplateInd.unit || '',
+          decimals: 2,
+          maxScale: Math.max(10, Math.ceil(maxVal * 1.25)),
+          direction_semantics: dirSem,
+          sourceNote: sourceNote || baseTemplateInd.notes || 'BPS Resmi',
+          releaseDate: releaseDate || baseTemplateInd.release_date || `${newestYear}-12-01`,
+          latestYear: newestYear,
+          regionValues: nextRegionValues,
+          regionYoYDelta: nextRegionDeltas,
+          regionYearlyValues: nextYearly,
+        });
+      }
+
       try {
         window.localStorage.setItem(BENCHMARK_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -1046,10 +1141,13 @@ function BlindspotDashboard() {
       return next;
     });
 
-    // 2. Compute updated StrategicIndicators SYNCHRONOUSLY (avoids React 18 async updater empty-array bug)
-    const matchedToPersist: StrategicIndicator[] = [];
+    // 2. Compute updated AND newly auto-created core level StrategicIndicators SYNCHRONOUSLY
+    const matchedToPersist: Array<{ ind: StrategicIndicator; isNew: boolean }> = [];
+    const existingRegionCodesForStat = new Set<string>();
+
     const nextIndicators = indicators.map((ind) => {
       if (ind.statistic_id !== statisticId) return ind;
+      existingRegionCodesForStat.add(ind.region_code);
       const regYearUpdates = yearlyUpdatesByRegion[ind.region_code];
       if (!regYearUpdates || Object.keys(regYearUpdates).length === 0) return ind;
 
@@ -1116,26 +1214,114 @@ function BlindspotDashboard() {
         historical_years: nextHistYears,
         historical_values: nextHistValues,
       };
-      matchedToPersist.push(updatedInd);
+      matchedToPersist.push({ ind: updatedInd, isNew: false });
       return updatedInd;
     });
+
+    // Auto-create missing core level rows (6108 Kapuas Hulu, 6100 Kalbar, 0000 Nasional)
+    // so scraping Kalbar or Nasional for ANY indicator immediately populates the DB & charts.
+    const CORE_LEVEL_CODES = ['6108', '6100', '0000'] as const;
+    if (baseTemplateInd) {
+      CORE_LEVEL_CODES.forEach((coreCode) => {
+        if (existingRegionCodesForStat.has(coreCode)) return;
+        const regYearUpdates = yearlyUpdatesByRegion[coreCode];
+        if (!regYearUpdates || Object.keys(regYearUpdates).length === 0) return;
+
+        const sortedEntries = Object.entries(regYearUpdates)
+          .filter(([yr, val]) => /^\d{4}$/.test(yr) && Number.isFinite(val))
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .slice(-10)
+          .map(([yr, val]) => [yr, Number(val.toFixed(2))] as [string, number]);
+
+        if (sortedEntries.length === 0) return;
+
+        const nextHistYears = sortedEntries.map(([yr]) => yr);
+        const nextHistValues = sortedEntries.map(([, val]) => val);
+        const latestYr = nextHistYears[nextHistYears.length - 1];
+        const latestVal = nextHistValues[nextHistValues.length - 1];
+        const prevVal =
+          nextHistValues.length >= 2
+            ? nextHistValues[nextHistValues.length - 2]
+            : null;
+
+        let nextDeltaPt = '0.00';
+        let nextDeltaPct = '0.00';
+        if (prevVal !== null) {
+          const diff = latestVal - prevVal;
+          nextDeltaPt = diff.toFixed(2);
+          nextDeltaPct =
+            prevVal !== 0
+              ? ((diff / Math.abs(prevVal)) * 100).toFixed(2)
+              : '0.00';
+        } else if (updatedRegionDeltas[coreCode] !== undefined) {
+          nextDeltaPt = updatedRegionDeltas[coreCode].toFixed(2);
+        }
+
+        const regMeta = INITIAL_REGIONS.find((r) => r.code === coreCode);
+        const cleanSlug = statisticId.replace(/^stat_/, '').replace(/[^a-zA-Z0-9_]/g, '_');
+        const newLevelInd: StrategicIndicator = {
+          ...baseTemplateInd,
+          id: `ind_${coreCode}_${cleanSlug}_${Date.now().toString(36)}`,
+          region_code: coreCode,
+          region_level:
+            regMeta?.level ||
+            (coreCode === '0000'
+              ? 'Nasional'
+              : coreCode === '6100'
+                ? 'Provinsi'
+                : 'Kabupaten'),
+          region_name:
+            regMeta?.name ||
+            (coreCode === '0000'
+              ? 'Nasional (Indonesia)'
+              : coreCode === '6100'
+                ? 'Provinsi Kalimantan Barat'
+                : 'Kabupaten Kapuas Hulu'),
+          value: latestVal.toFixed(2),
+          year: latestYr,
+          changes_in_point: nextDeltaPt,
+          changes_in_percent: nextDeltaPct,
+          notes: (sourceNote || baseTemplateInd.notes).slice(0, 500),
+          release_date:
+            latestYr === targetYear && releaseDate
+              ? releaseDate
+              : `${latestYr}-12-01`,
+          historical_years: nextHistYears,
+          historical_values: nextHistValues,
+          is_show: true,
+          isPublic: true,
+          default_theme: 'clean editorial',
+        };
+
+        nextIndicators.push(newLevelInd);
+        matchedToPersist.push({ ind: newLevelInd, isNew: true });
+      });
+    }
 
     setIndicators(nextIndicators);
 
     if (user && isAdmin && matchedToPersist.length > 0) {
-      let cloudSavedCount = 0;
+      let updatedCloudCount = 0;
+      let createdCloudCount = 0;
       let firstError = '';
-      for (const ind of matchedToPersist) {
-        const res = await handleSaveIndicator(ind, false);
+      for (const item of matchedToPersist) {
+        const res = await handleSaveIndicator(item.ind, item.isNew);
         if (res.ok && res.savedToCloud) {
-          cloudSavedCount += 1;
+          if (item.isNew) {
+            createdCloudCount += 1;
+          } else {
+            updatedCloudCount += 1;
+          }
         } else if (!res.ok && !firstError) {
           firstError = res.message;
         }
       }
-      if (cloudSavedCount > 0) {
+      if (updatedCloudCount > 0 || createdCloudCount > 0) {
+        const parts: string[] = [];
+        if (updatedCloudCount > 0) parts.push(`${updatedCloudCount} level diperbarui`);
+        if (createdCloudCount > 0) parts.push(`${createdCloudCount} level baru otomatis dibuat`);
         showToast(
-          `${cloudSavedCount} indikator utama tersimpan permanen ke Supabase & matriks lintas wilayah diperbarui.`
+          `Tersimpan permanen ke Supabase (${parts.join(', ')}) & matriks lintas wilayah diperbarui.`
         );
       } else if (firstError) {
         showToast(firstError);
