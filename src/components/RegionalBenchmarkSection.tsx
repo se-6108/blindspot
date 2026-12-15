@@ -28,6 +28,7 @@ import {
 } from '../utils/dateUtils';
 import { downloadRegionalBenchmarkCardPng } from '../utils/exportUtils';
 import { AiChartAnalyzerPanel } from './AiChartAnalyzerPanel';
+import { CustomDropdown } from './CustomDropdown';
 
 interface RegionalBenchmarkSectionProps {
   indicators: StrategicIndicator[];
@@ -520,19 +521,20 @@ export const RegionalBenchmarkSection: React.FC<
               </div>
 
               {periodViewMode === 'single_year' && (
-                <select
-                  aria-label="Pilih tahun perbandingan"
+                <CustomDropdown
+                  ariaLabel="Pilih tahun perbandingan"
                   value={selectedYear}
-                  onChange={(e) => setSelectedYear(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 text-xs font-mono-tabular font-extrabold text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7] cursor-pointer"
-                >
-                  <option value="LATEST">Tahun Terbaru</option>
-                  {globalAvailableYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      Tahun {yr}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSelectedYear(val)}
+                  className="min-w-[165px]"
+                  menuWidthClass="min-w-[180px]"
+                  options={[
+                    { value: 'LATEST', label: 'Tahun Terbaru' },
+                    ...globalAvailableYears.map((yr) => ({
+                      value: yr,
+                      label: `Tahun ${yr}`,
+                    })),
+                  ]}
+                />
               )}
             </div>
 

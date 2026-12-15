@@ -2651,7 +2651,7 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.fillStyle = pal.accentText;
   ctx.font = '800 13px "Montserrat", sans-serif';
   ctx.fillText(
-    `KANVAS DINAMIKA LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
+    `ANIMASI TREN LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
     padX,
     cardY + 46
   );
@@ -2732,7 +2732,7 @@ export function downloadMultiRegionCanvasPng(params: {
   const spanY = maxYVal - minYVal || 1;
 
   const plotL = chartBoxX + 76;
-  const plotR = chartBoxX + chartBoxW - 230;
+  const plotR = chartBoxX + chartBoxW - 285;
   const plotT = chartBoxY + 40;
   const plotB = chartBoxY + chartBoxH - 54;
   const plotW = plotR - plotL;
@@ -2762,6 +2762,17 @@ export function downloadMultiRegionCanvasPng(params: {
     ctx.fillText(fmtVal(tickVal), plotL - 12, yPos + 4);
   });
   ctx.textAlign = 'left';
+
+  // Large centered Gapminder-style subtle year watermark
+  ctx.save();
+  ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.085)' : 'rgba(15, 23, 42, 0.06)';
+  ctx.font = '800 148px "Montserrat", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(activeYear, plotL + plotW / 2, plotT + plotH / 2);
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
 
   // Vertical active-year highlight line
   const activeX = getX(clampedIdx);
@@ -2829,10 +2840,11 @@ export function downloadMultiRegionCanvasPng(params: {
       for (let i = 0; i < pts.length - 1; i++) {
         const p0 = pts[i];
         const p1 = pts[i + 1];
+        const dx = p1.x - p0.x;
         ctx.bezierCurveTo(
-          p0.x + (p1.x - p0.x) * 0.45,
+          p0.x + dx / 3,
           p0.y,
-          p0.x + (p1.x - p0.x) * 0.55,
+          p0.x + (2 * dx) / 3,
           p1.y,
           p1.x,
           p1.y
@@ -2857,10 +2869,11 @@ export function downloadMultiRegionCanvasPng(params: {
       for (let i = 0; i < pts.length - 1; i++) {
         const p0 = pts[i];
         const p1 = pts[i + 1];
+        const dx = p1.x - p0.x;
         ctx.bezierCurveTo(
-          p0.x + (p1.x - p0.x) * 0.45,
+          p0.x + dx / 3,
           p0.y,
-          p0.x + (p1.x - p0.x) * 0.55,
+          p0.x + (2 * dx) / 3,
           p1.y,
           p1.x,
           p1.y

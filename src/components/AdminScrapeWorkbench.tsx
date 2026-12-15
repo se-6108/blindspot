@@ -1246,8 +1246,23 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
                         />
                         <span>{row.region_name}</span>
                       </div>
-                      <div className="text-[11px] font-mono-tabular text-neutral-400 dark:text-slate-500 mt-0.5 pl-4">
-                        Kode {row.region_code}
+                      <div className="flex items-center gap-1.5 mt-1 pl-4">
+                        <span className="text-[10px] font-mono-tabular text-neutral-400 dark:text-slate-500">
+                          {row.region_code}
+                        </span>
+                        {row.region_code === '6108' ? (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 dark:bg-sky-950/60 text-[#0284C7] dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                            Kartu Utama DB + Semua Grafik
+                          </span>
+                        ) : row.region_code === '6100' || row.region_code === '0000' ? (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                            DB Pembanding + Semua Grafik
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300 border border-neutral-200 dark:border-slate-700">
+                            Matriks Perbandingan &amp; Animasi Tren
+                          </span>
+                        )}
                       </div>
                     </td>
 

@@ -102,11 +102,14 @@ function buildSmoothCubicPath(pts: { x: number; y: number }[]): string {
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i];
     const p1 = pts[i + 1];
-    const cpx1 = p0.x + (p1.x - p0.x) * 0.45;
+    // Uniform 1/3 & 2/3 X control points guarantee Bx(t) === x0 + t*(x1 - x0) identically,
+    // so By(t) = y0 + (y1 - y0)*(3t^2 - 2t^3) locks moving head dots onto the curve with 0px drift!
+    const dx = p1.x - p0.x;
+    const cpx1 = p0.x + dx / 3;
     const cpy1 = p0.y;
-    const cpx2 = p0.x + (p1.x - p0.x) * 0.55;
+    const cpx2 = p0.x + (2 * dx) / 3;
     const cpy2 = p1.y;
-    d += ` C ${cpx1.toFixed(1)} ${cpy1.toFixed(1)}, ${cpx2.toFixed(1)} ${cpy2.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    d += ` C ${cpx1.toFixed(2)} ${cpy1.toFixed(2)}, ${cpx2.toFixed(2)} ${cpy2.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
   }
   return d;
 }
@@ -301,7 +304,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
   const maxStep = Math.max(0, timelineYears.length - 1);
   const [animProgress, setAnimProgress] = useState<number>(maxStep);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<0.5 | 1 | 2>(1);
+  const [playbackSpeed, setPlaybackSpeed] = useState<0.1 | 0.25 | 0.5 | 1 | 2>(1);
   const [hoveredYearIdx, setHoveredYearIdx] = useState<number | null>(null);
   const [showRegionDrawer, setShowRegionDrawer] = useState<boolean>(true);
   const [canvasAiAnalysis, setCanvasAiAnalysis] =
@@ -409,11 +412,11 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     [unifiedMetrics]
   );
 
-  // Build series geometry for interactive SVG canvas (generous right lane prevents label clipping)
-  const svgW = 980;
-  const svgH = 408;
-  const padL = 64;
-  const padR = 232;
+  // Build series geometry for interactive SVG canvas (extra-wide 290px right lane prevents any label clipping)
+  const svgW = 1080;
+  const svgH = 424;
+  const padL = 66;
+  const padR = 290;
   const padT = 36;
   const padB = 46;
   const plotW = svgW - padL - padR;
@@ -525,10 +528,12 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             const p1 = pts[segIdx + 1];
             const t =
               p1.idx > p0.idx ? (animProgress - p0.idx) / (p1.idx - p0.idx) : 1;
+            // Exact cubic Bezier vertical evaluation matching buildSmoothCubicPath (3t^2 - 2t^3)
+            const smoothT = t * t * (3 - 2 * t);
             head = {
               x: p0.x + (p1.x - p0.x) * t,
-              y: p0.y + (p1.y - p0.y) * t,
-              val: p0.val + (p1.val - p0.val) * t,
+              y: p0.y + (p1.y - p0.y) * smoothT,
+              val: p0.val + (p1.val - p0.val) * smoothT,
             };
           } else {
             // Find last point <= animProgress
@@ -698,8 +703,8 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
     onShowToast?.(
       includeAiInPng && canvasAiAnalysis
-        ? `PNG HD Kanvas Wilayah + Analisis AI diunduh (${activeYearLabel}).`
-        : `PNG HD Kanvas Wilayah diunduh (${activeYearLabel}).`
+        ? `PNG HD Animasi Tren + Analisis AI diunduh (${activeYearLabel}).`
+        : `PNG HD Animasi Tren diunduh (${activeYearLabel}).`
     );
   };
 
@@ -721,7 +726,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider text-[#0284C7] dark:text-sky-400">
               <Layers className="w-3.5 h-3.5" />
-              <span>Kanvas Dinamika Lintas Wilayah &amp; Level</span>
+              <span>Animasi Tren Lintas Wilayah &amp; Level</span>
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold text-[#141414] dark:text-white tracking-tight">
               Bandingkan Pergerakan Antar Daerah dalam Satu Kanvas Interaktif
@@ -784,7 +789,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               value={activeMetric.statistic_id}
               options={indicatorDropdownOptions}
               onChange={(val) => setSelectedStatId(val)}
-              ariaLabel="Pilih Indikator Kanvas Wilayah"
+              ariaLabel="Pilih Indikator Animasi Tren"
               icon={<TrendingUp className="w-3.5 h-3.5 text-[#0284C7]" />}
               className="w-full"
               menuWidthClass="w-full min-w-[300px]"
@@ -968,7 +973,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           2. INTERACTIVE ANIMATED MULTI-REGION CANVAS + PLAY/PAUSE TRANSPORT BAR
          ===================================================================== */}
       <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_28px_-8px_rgba(15,23,42,0.08)] space-y-5">
-        {/* Canvas Title + Live Animated Year Counter */}
+        {/* Canvas Title (redundant Tahun Aktif badge removed — active year is displayed as large centered Gapminder watermark) */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base sm:text-lg font-extrabold text-[#141414] dark:text-white">
@@ -983,24 +988,15 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               {timelineYears[timelineYears.length - 1]}
             </p>
           </div>
-
-          <div className="inline-flex items-center gap-2.5 self-start sm:self-auto px-4 py-2 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-              Tahun Aktif
-            </span>
-            <span className="text-xl font-black font-mono-tabular text-[#0284C7] dark:text-sky-300">
-              {activeYearLabel || '—'}
-            </span>
-          </div>
         </div>
 
         {/* SVG Animated Canvas */}
         <div className="relative rounded-2xl bg-[#F8FAFC] dark:bg-[#0B1120] border border-neutral-200/90 dark:border-slate-800 p-3 sm:p-4 overflow-x-auto">
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[660px] h-auto select-none"
+            className="w-full min-w-[700px] h-auto select-none"
             role="img"
-            aria-label={`Grafik pergerakan ${activeMetric.title} lintas wilayah`}
+            aria-label={`Animasi tren ${activeMetric.title} lintas wilayah`}
             onMouseLeave={() => setHoveredYearIdx(null)}
           >
             <defs>
@@ -1016,9 +1012,9 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               </linearGradient>
               <clipPath id="trajectoryRevealClip">
                 <rect
-                  x={padL - 12}
+                  x={padL - 14}
                   y={padT - 20}
-                  width={Math.max(18, animatedClipX - padL + 16)}
+                  width={Math.max(0, animatedClipX - (padL - 14))}
                   height={plotH + 36}
                 />
               </clipPath>
@@ -1055,13 +1051,17 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               );
             })}
 
-            {/* Subtle background watermark of the active year */}
+            {/* Large centered Gapminder-style subtle year watermark */}
             {activeYearLabel && (
               <text
-                x={svgW - padR - 12}
-                y={padT + 56}
-                textAnchor="end"
-                className="fill-neutral-200/75 dark:fill-slate-800/80 text-[58px] font-black font-mono-tabular pointer-events-none"
+                x={padL + plotW / 2}
+                y={padT + plotH / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={164}
+                fontWeight={800}
+                fill={isDarkMode ? 'rgba(148, 163, 184, 0.085)' : 'rgba(15, 23, 42, 0.06)'}
+                className="font-mono-tabular tracking-tight pointer-events-none select-none"
               >
                 {activeYearLabel}
               </text>
@@ -1286,10 +1286,10 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               <RotateCcw className="w-4 h-4" />
             </button>
 
-            {/* Speed Selector */}
+            {/* Speed Selector (includes ultra-smooth slow speeds 0.1x & 0.25x) */}
             <div className="inline-flex items-center bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 rounded-xl p-0.5 text-[11px] font-bold">
-              <FastForward className="w-3.5 h-3.5 text-neutral-400 mx-1.5" />
-              {([0.5, 1, 2] as const).map((spd) => (
+              <FastForward className="w-3.5 h-3.5 text-neutral-400 mx-1.5 shrink-0" />
+              {([0.1, 0.25, 0.5, 1, 2] as const).map((spd) => (
                 <button
                   key={spd}
                   type="button"
@@ -1435,7 +1435,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
          ===================================================================== */}
       <AiChartAnalyzerPanel
         contextType="regional_benchmark"
-        title={`Kanvas Wilayah: ${activeMetric.title}`}
+        title={`Animasi Tren: ${activeMetric.title}`}
         subtitle={`Perbandingan ${seriesData.length} wilayah terpilih (${timelineYears[0] || ''}–${activeYearLabel})`}
         unit={activeMetric.unit}
         directionSemantics={activeMetric.direction_semantics}

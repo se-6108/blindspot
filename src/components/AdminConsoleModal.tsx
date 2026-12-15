@@ -57,6 +57,7 @@ import {
 } from '../types';
 import { formatIndonesianDate } from '../utils/dateUtils';
 import { AdminScrapeWorkbench } from './AdminScrapeWorkbench';
+import { CustomDropdown } from './CustomDropdown';
 import { NewIndicatorScrapeBar } from './NewIndicatorScrapeBar';
 
 interface AdminConsoleModalProps {
@@ -1554,46 +1555,50 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <label className={LABEL_CLASS}>
                         Wilayah (Kabupaten / Provinsi / Nasional)
                       </label>
-                      <select
+                      <CustomDropdown
                         value={formData.region_code}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setFormData({
                             ...formData,
-                            region_code: e.target.value,
+                            region_code: val,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        {regions.map((r) => (
-                          <option key={r.code} value={r.code}>
-                            {r.name} ({r.code})
-                          </option>
-                        ))}
-                      </select>
+                        ariaLabel="Pilih Wilayah"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[260px]"
+                        options={regions.map((r) => ({
+                          value: r.code,
+                          label: `${r.name} (${r.code})`,
+                          sublabel: r.level,
+                        }))}
+                      />
                     </div>
 
                     <div>
                       <label className={LABEL_CLASS}>Kategori Statistik</label>
-                      <select
+                      <CustomDropdown
                         value={formData.category}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setFormData({
                             ...formData,
-                            category: e.target.value as IndicatorCategory,
+                            category: val as IndicatorCategory,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="Statistik Ekonomi">
-                          Statistik Ekonomi
-                        </option>
-                        <option value="Statistik Demografi & Sosial">
-                          Statistik Demografi & Sosial
-                        </option>
-                        <option value="Statistik Lingkungan Hidup & Multi-Domain">
-                          Statistik Lingkungan Hidup & Multi-Domain
-                        </option>
-                      </select>
+                        ariaLabel="Pilih Kategori Statistik"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[260px]"
+                        options={[
+                          { value: 'Statistik Ekonomi', label: 'Statistik Ekonomi' },
+                          {
+                            value: 'Statistik Demografi & Sosial',
+                            label: 'Statistik Demografi & Sosial',
+                          },
+                          {
+                            value: 'Statistik Lingkungan Hidup & Multi-Domain',
+                            label: 'Statistik Lingkungan Hidup & Multi-Domain',
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -1618,24 +1623,28 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <label className={LABEL_CLASS}>
                         Arah Interpretasi Kinerja
                       </label>
-                      <select
+                      <CustomDropdown
                         value={formData.direction_semantics}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setFormData({
                             ...formData,
-                            direction_semantics: e.target
-                              .value as DirectionSemantics,
+                            direction_semantics: val as DirectionSemantics,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="higher_is_better">
-                          Semakin Tinggi Semakin Baik (IPM, PDRB, UHH)
-                        </option>
-                        <option value="lower_is_better">
-                          Semakin Rendah Semakin Baik (Kemiskinan, TPT, Gini)
-                        </option>
-                      </select>
+                        ariaLabel="Pilih Arah Interpretasi Kinerja"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[260px]"
+                        options={[
+                          {
+                            value: 'higher_is_better',
+                            label: 'Semakin Tinggi Semakin Baik (IPM, PDRB, UHH)',
+                          },
+                          {
+                            value: 'lower_is_better',
+                            label: 'Semakin Rendah Semakin Baik (Kemiskinan, TPT, Gini)',
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
                 </div>
@@ -1689,26 +1698,29 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <label className={LABEL_CLASS}>
                         Satuan Perubahan (Delta)
                       </label>
-                      <select
+                      <CustomDropdown
                         value={formData.changes_unit}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setFormData({
                             ...formData,
-                            changes_unit: e.target.value as ChangesUnit,
+                            changes_unit: val as ChangesUnit,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="persen poin">persen poin</option>
-                        <option value="poin">poin</option>
-                        <option value="persen">persen (%)</option>
-                        <option value="tahun">tahun</option>
-                        <option value="jiwa">jiwa</option>
-                        <option value="ribu jiwa">ribu jiwa</option>
-                        <option value="ribu ton">ribu ton</option>
-                        <option value="juta Rupiah">juta Rupiah</option>
-                        <option value="triliun Rupiah">triliun Rupiah</option>
-                      </select>
+                        ariaLabel="Pilih Satuan Perubahan"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[220px]"
+                        options={[
+                          { value: 'persen poin', label: 'persen poin' },
+                          { value: 'poin', label: 'poin' },
+                          { value: 'persen', label: 'persen (%)' },
+                          { value: 'tahun', label: 'tahun' },
+                          { value: 'jiwa', label: 'jiwa' },
+                          { value: 'ribu jiwa', label: 'ribu jiwa' },
+                          { value: 'ribu ton', label: 'ribu ton' },
+                          { value: 'juta Rupiah', label: 'juta Rupiah' },
+                          { value: 'triliun Rupiah', label: 'triliun Rupiah' },
+                        ]}
+                      />
                     </div>
 
                     <div>
@@ -1777,21 +1789,24 @@ ON CONFLICT (user_id) DO NOTHING;`}
 
                     <div>
                       <label className={LABEL_CLASS}>Frekuensi Rilis</label>
-                      <select
+                      <CustomDropdown
                         value={formData.periods}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setFormData({
                             ...formData,
-                            periods: e.target.value as PeriodCadence,
+                            periods: val as PeriodCadence,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="Tahunan">Tahunan</option>
-                        <option value="Semesteran">Semesteran</option>
-                        <option value="Triwulanan">Triwulanan</option>
-                        <option value="Bulanan">Bulanan</option>
-                      </select>
+                        ariaLabel="Pilih Frekuensi Rilis"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[180px]"
+                        options={[
+                          { value: 'Tahunan', label: 'Tahunan' },
+                          { value: 'Semesteran', label: 'Semesteran' },
+                          { value: 'Triwulanan', label: 'Triwulanan' },
+                          { value: 'Bulanan', label: 'Bulanan' },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -2175,26 +2190,29 @@ ON CONFLICT (user_id) DO NOTHING;`}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
                       <label className={LABEL_CLASS}>Kategori Topik</label>
-                      <select
+                      <CustomDropdown
                         value={articleForm.category}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setArticleForm({
                             ...articleForm,
-                            category: e.target.value as IndicatorCategory,
+                            category: val as IndicatorCategory,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="Statistik Ekonomi">
-                          Statistik Ekonomi
-                        </option>
-                        <option value="Statistik Demografi & Sosial">
-                          Statistik Demografi & Sosial
-                        </option>
-                        <option value="Statistik Lingkungan Hidup & Multi-Domain">
-                          Statistik Lingkungan Hidup & Multi-Domain
-                        </option>
-                      </select>
+                        ariaLabel="Pilih Kategori Topik Artikel"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[240px]"
+                        options={[
+                          { value: 'Statistik Ekonomi', label: 'Statistik Ekonomi' },
+                          {
+                            value: 'Statistik Demografi & Sosial',
+                            label: 'Statistik Demografi & Sosial',
+                          },
+                          {
+                            value: 'Statistik Lingkungan Hidup & Multi-Domain',
+                            label: 'Statistik Lingkungan Hidup & Multi-Domain',
+                          },
+                        ]}
+                      />
                     </div>
 
                     <div>
@@ -2410,23 +2428,23 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <label className={LABEL_CLASS}>
                         Indikator Statistik yang Disematkan sebagai Grafik Interaktif
                       </label>
-                      <select
+                      <CustomDropdown
                         value={articleForm.primary_indicator_id}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setArticleForm({
                             ...articleForm,
-                            primary_indicator_id: e.target.value,
+                            primary_indicator_id: val,
                           })
                         }
-                        className={INPUT_CLASS}
-                      >
-                        {indicators.map((ind) => (
-                          <option key={ind.id} value={ind.id}>
-                            {ind.name} ({ind.region_name} · {ind.value}{' '}
-                            {ind.unit})
-                          </option>
-                        ))}
-                      </select>
+                        ariaLabel="Pilih Indikator Statistik untuk Artikel"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[280px]"
+                        options={indicators.map((ind) => ({
+                          value: ind.id,
+                          label: ind.name,
+                          sublabel: `${ind.region_name} · ${ind.value} ${ind.unit}`,
+                        }))}
+                      />
                       <p className="text-[11px] text-neutral-500 dark:text-slate-400 mt-1.5">
                         Grafik tren indikator ini akan otomatis muncul di tengah artikel.
                       </p>

@@ -245,7 +245,7 @@ const NAV_ITEMS: { id: NavViewId; label: string }[] = [
   { id: 'cards', label: 'Indikator Utama' },
   { id: 'trend', label: 'Eksplorasi Tren' },
   { id: 'benchmark', label: 'Perbandingan Wilayah' },
-  { id: 'canvas', label: 'Kanvas Wilayah' },
+  { id: 'canvas', label: 'Animasi Tren' },
   { id: 'articles', label: 'Artikel' },
 ];
 
@@ -1328,7 +1328,7 @@ function BlindspotDashboard() {
       }
     } else {
       showToast(
-        'Matriks perbandingan & kanvas wilayah diperbarui dengan data hasil verifikasi BPS.'
+        'Matriks perbandingan & Animasi Tren diperbarui dengan data hasil verifikasi BPS.'
       );
     }
   };

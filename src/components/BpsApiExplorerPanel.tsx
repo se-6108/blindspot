@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { apiFetch } from '../lib/apiClient';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { CustomDropdown } from './CustomDropdown';
 
 interface BpsApiExplorerPanelProps {
   defaultDomain?: string;
@@ -411,17 +412,18 @@ export const BpsApiExplorerPanel: React.FC<BpsApiExplorerPanelProps> = ({
           <label className="block text-[11px] font-extrabold text-neutral-700 dark:text-slate-300 mb-1">
             Domain Wilayah BPS
           </label>
-          <select
+          <CustomDropdown
             value={domain}
-            onChange={(e) => setDomain(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs font-bold text-[#141414] dark:text-white focus:outline-none focus:border-emerald-600"
-          >
-            {INITIAL_REGIONS.map((r) => (
-              <option key={r.code} value={r.code}>
-                [{r.code}] {r.name}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setDomain(val)}
+            ariaLabel="Pilih Domain Wilayah BPS"
+            className="w-full"
+            menuWidthClass="w-full min-w-[260px]"
+            options={INITIAL_REGIONS.map((r) => ({
+              value: r.code,
+              label: `[${r.code}] ${r.name}`,
+              sublabel: r.level,
+            }))}
+          />
         </div>
 
         <div className="sm:col-span-4">
