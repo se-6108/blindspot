@@ -77,7 +77,7 @@ export function getArticleIdFromUrl(): string | null {
 
 export function buildArticleShareUrl(articleId: string): string {
   if (typeof window === 'undefined') {
-    return `https://se-6108.github.io/blindspot/?artikel=${encodeURIComponent(articleId)}`;
+    return `https://bps-6108.cloud/blindspot/?artikel=${encodeURIComponent(articleId)}`;
   }
   const basePath = getBasePath();
   const origin = window.location.origin;

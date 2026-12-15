@@ -5,6 +5,12 @@ const DEFAULT_DEV_ORIGINS = [
   'http://127.0.0.1:5173',
 ];
 
+const DEFAULT_PRODUCTION_ORIGINS = [
+  'https://bps-6108.cloud',
+  'https://www.bps-6108.cloud',
+  'https://se-6108.github.io',
+];
+
 function normalizeOrigin(rawValue: string): string {
   const cleaned = rawValue
     .trim()
@@ -16,7 +22,7 @@ function normalizeOrigin(rawValue: string): string {
     if (/^https?:\/\//i.test(cleaned)) {
       return new URL(cleaned).origin.toLowerCase();
     }
-    // Support bare hostnames configured in ALLOWED_ORIGINS (e.g. "se-6108.github.io" or "se-6108.github.io/blindspot")
+    // Support bare hostnames configured in ALLOWED_ORIGINS (e.g. "bps-6108.cloud" or "se-6108.github.io/blindspot")
     if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(cleaned)) {
       return new URL(`https://${cleaned}`).origin.toLowerCase();
     }
@@ -38,7 +44,11 @@ function getAllowedOrigins(): { origins: string[]; hasWildcard: boolean } {
 
   const hasWildcard = parsed.includes('*');
   const origins = Array.from(
-    new Set([...parsed.filter((o) => o !== '*'), ...DEFAULT_DEV_ORIGINS])
+    new Set([
+      ...parsed.filter((o) => o !== '*'),
+      ...DEFAULT_PRODUCTION_ORIGINS,
+      ...DEFAULT_DEV_ORIGINS,
+    ])
   );
   return { origins, hasWildcard };
 }
@@ -56,6 +66,9 @@ export function buildCorsHeaders(
     requestOrigin.startsWith('http://localhost:') ||
     requestOrigin.startsWith('http://127.0.0.1:');
   const isGitHubPagesOrigin = /^https:\/\/[a-z0-9-]+\.github\.io$/i.test(requestOrigin);
+  const isBpsCustomDomainOrigin = /^https:\/\/([a-z0-9-]+\.)*bps-6108\.cloud$/i.test(
+    requestOrigin
+  );
 
   const hasCustomOriginConfigured = Boolean(
     (Deno.env.get('ALLOWED_ORIGINS') || '').trim()
@@ -66,9 +79,15 @@ export function buildCorsHeaders(
 
   if (!requestOrigin) {
     // Non-browser / server-to-server request (e.g., GitHub Actions keep-alive cron)
-    allowOriginValue = allowed[0] || 'http://localhost:3000';
+    allowOriginValue = allowed[0] || 'https://bps-6108.cloud';
     originAllowed = true;
-  } else if (isExactMatch || isLocalOrigin || hasWildcard || isGitHubPagesOrigin) {
+  } else if (
+    isExactMatch ||
+    isLocalOrigin ||
+    hasWildcard ||
+    isGitHubPagesOrigin ||
+    isBpsCustomDomainOrigin
+  ) {
     // Allowed origins (admin endpoints still enforce strict Bearer JWT + public.admins RBAC)
     allowOriginValue = rawRequestOrigin.replace(/\/+$/, '');
     originAllowed = true;

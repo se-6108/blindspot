@@ -79,9 +79,11 @@ export const BpsApiExplorerPanel: React.FC<BpsApiExplorerPanelProps> = ({
       setApiConfigured(Boolean(data?.configured));
     } catch {
       setApiConfigured(null);
+      const currentOrigin =
+        typeof window !== 'undefined' ? window.location.origin : '';
       setStatusError(
         isSupabaseConfigured
-          ? 'Tidak dapat terhubung ke Edge Function bps-proxy di Supabase (CORS/jaringan). Pastikan workflow "Deploy Supabase Edge Functions" di GitHub Actions sudah dijalankan dan hijau.'
+          ? `Tidak dapat terhubung ke Edge Function bps-proxy di Supabase dari domain ${currentOrigin} (CORS/jaringan). Pastikan workflow "Deploy Supabase Edge Functions" di GitHub Actions sudah dijalankan ulang dan hijau.`
           : 'Tidak dapat terhubung ke server lokal untuk memeriksa status Web API BPS.'
       );
     } finally {
