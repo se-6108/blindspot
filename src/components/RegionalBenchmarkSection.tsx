@@ -67,6 +67,77 @@ interface RegionRowPoint {
 
 const CHECKED_REGIONS_STORAGE_KEY = 'blindspot_checked_regions_v1';
 
+interface WebTriLevelStyle {
+  isHighlighted: boolean;
+  tag: string;
+  rowClass: string;
+  nameClass: string;
+  valClass: string;
+  svgFillClass: string;
+  svgBackdropFill: string;
+  chipClass: string;
+  accentHex: string;
+}
+
+function getWebTriLevelStyle(code: string): WebTriLevelStyle {
+  if (code === '6108') {
+    return {
+      isHighlighted: true,
+      tag: 'Kab',
+      rowClass:
+        'bg-sky-50/90 dark:bg-sky-950/45 border border-sky-200/90 dark:border-sky-800/80',
+      nameClass: 'font-extrabold text-[#0284C7] dark:text-sky-400',
+      valClass: 'text-[#0284C7] dark:text-sky-300',
+      svgFillClass: 'fill-[#0284C7] dark:fill-sky-400 font-extrabold',
+      svgBackdropFill: 'rgba(2, 132, 199, 0.10)',
+      chipClass:
+        'px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-200/90 dark:border-sky-800/80',
+      accentHex: '#0284C7',
+    };
+  }
+  if (code === '6100') {
+    return {
+      isHighlighted: true,
+      tag: 'Prov',
+      rowClass:
+        'bg-indigo-50/85 dark:bg-indigo-950/40 border border-indigo-200/90 dark:border-indigo-800/80',
+      nameClass: 'font-extrabold text-indigo-700 dark:text-indigo-300',
+      valClass: 'text-indigo-700 dark:text-indigo-300',
+      svgFillClass: 'fill-indigo-600 dark:fill-indigo-400 font-extrabold',
+      svgBackdropFill: 'rgba(79, 70, 229, 0.09)',
+      chipClass:
+        'px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/55 border border-indigo-200/90 dark:border-indigo-800/80',
+      accentHex: '#4F46E5',
+    };
+  }
+  if (code === '0000') {
+    return {
+      isHighlighted: true,
+      tag: 'Nas',
+      rowClass:
+        'bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/90 dark:border-amber-800/80',
+      nameClass: 'font-extrabold text-amber-700 dark:text-amber-300',
+      valClass: 'text-amber-700 dark:text-amber-300',
+      svgFillClass: 'fill-amber-600 dark:fill-amber-400 font-extrabold',
+      svgBackdropFill: 'rgba(217, 119, 6, 0.10)',
+      chipClass:
+        'px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/55 border border-amber-200/90 dark:border-amber-800/80',
+      accentHex: '#D97706',
+    };
+  }
+  return {
+    isHighlighted: false,
+    tag: '',
+    rowClass: '',
+    nameClass: 'font-semibold text-neutral-700 dark:text-slate-200',
+    valClass: 'text-[#141414] dark:text-white',
+    svgFillClass: 'fill-neutral-600 dark:fill-slate-400 font-semibold',
+    svgBackdropFill: 'transparent',
+    chipClass: '',
+    accentHex: '#64748B',
+  };
+}
+
 export const RegionalBenchmarkSection: React.FC<
   RegionalBenchmarkSectionProps
 > = ({
@@ -658,15 +729,35 @@ export const RegionalBenchmarkSection: React.FC<
             </div>
           </div>
 
-          {/* Clean 1-Line Visualization Recommendation */}
-          <div className="flex items-start gap-2 pt-2 border-t border-neutral-200/70 dark:border-slate-800 text-[11.5px] text-neutral-600 dark:text-slate-300 leading-relaxed">
-            <Info className="w-3.5 h-3.5 text-[#0284C7] dark:text-sky-400 shrink-0 mt-0.5" />
-            <span>
-              <strong className="text-[#141414] dark:text-white">
-                Rekomendasi Grafik ({chartRecommendation.label}):
-              </strong>{' '}
-              {chartRecommendation.reason}
-            </span>
+          {/* Clean 1-Line Visualization Recommendation + Tri-Level Reference Highlight Key */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-neutral-200/70 dark:border-slate-800 text-[11.5px] text-neutral-600 dark:text-slate-300 leading-relaxed">
+            <div className="flex items-start gap-2">
+              <Info className="w-3.5 h-3.5 text-[#0284C7] dark:text-sky-400 shrink-0 mt-0.5" />
+              <span>
+                <strong className="text-[#141414] dark:text-white">
+                  Rekomendasi Grafik ({chartRecommendation.label}):
+                </strong>{' '}
+                {chartRecommendation.reason}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0 text-[10.5px] font-extrabold">
+              <span className="text-neutral-400 dark:text-slate-500 font-bold">
+                Sorotan Acuan:
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-200/90 dark:border-sky-800 text-[#0284C7] dark:text-sky-300">
+                <span className="w-2 h-2 rounded-full bg-[#0284C7]" />
+                <span>Kapuas Hulu</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/90 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300">
+                <span className="w-2 h-2 rounded-full bg-indigo-600" />
+                <span>Prov. Kalbar</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200/90 dark:border-amber-800 text-amber-700 dark:text-amber-300">
+                <span className="w-2 h-2 rounded-full bg-amber-600" />
+                <span>Nasional</span>
+              </span>
+            </div>
           </div>
         </div>
 
@@ -770,6 +861,10 @@ export const RegionalBenchmarkSection: React.FC<
                         sourceNote: metric.sourceNote,
                         yearMode:
                           periodViewMode === 'single_year' ? '1Y' : 'MULTI',
+                        chartType:
+                          periodViewMode === 'single_year'
+                            ? singleChartType
+                            : multiChartType,
                         selectedYear: displayYear,
                         singleYearRows: activeRows.map((r) => ({
                           code: r.code,
@@ -814,7 +909,7 @@ export const RegionalBenchmarkSection: React.FC<
                         {activeRows.map((row, idx) => {
                           const barKey = `${metric.statistic_id}_${row.code}`;
                           const isHovered = hoveredSingleKey === barKey;
-                          const isKapuasHulu = row.code === '6108';
+                          const triStyle = getWebTriLevelStyle(row.code);
                           const pct = Math.min(
                             100,
                             Math.max(4, (row.val / chartScaleMax) * 100)
@@ -845,8 +940,8 @@ export const RegionalBenchmarkSection: React.FC<
                                 khIndicator && onSelectIndicator(khIndicator)
                               }
                               className={`relative group grid grid-cols-12 items-center gap-2.5 px-2.5 py-2 rounded-xl transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] ${
-                                isKapuasHulu
-                                  ? 'bg-sky-50/85 dark:bg-sky-950/45 border border-sky-200/80 dark:border-sky-800/70'
+                                triStyle.isHighlighted
+                                  ? triStyle.rowClass
                                   : isHovered
                                   ? 'bg-neutral-100/80 dark:bg-slate-800/70'
                                   : 'hover:bg-neutral-50 dark:hover:bg-slate-800/40'
@@ -860,11 +955,7 @@ export const RegionalBenchmarkSection: React.FC<
                                   </span>
                                 )}
                                 <span
-                                  className={`text-xs truncate ${
-                                    isKapuasHulu
-                                      ? 'font-extrabold text-[#0284C7] dark:text-sky-400'
-                                      : 'font-semibold text-neutral-700 dark:text-slate-200'
-                                  }`}
+                                  className={`text-xs truncate ${triStyle.nameClass}`}
                                 >
                                   {row.shortName}
                                 </span>
@@ -877,13 +968,18 @@ export const RegionalBenchmarkSection: React.FC<
                                   style={{
                                     width: `${pct}%`,
                                     backgroundColor: row.hex,
-                                    opacity: isHovered || isKapuasHulu ? 1 : 0.86,
+                                    opacity:
+                                      isHovered || triStyle.isHighlighted
+                                        ? 1
+                                        : 0.82,
                                   }}
                                 />
                               </div>
 
                               {/* Right Value */}
-                              <div className="col-span-3 text-right font-mono-tabular text-xs font-extrabold whitespace-nowrap text-[#141414] dark:text-white">
+                              <div
+                                className={`col-span-3 text-right font-mono-tabular text-xs font-extrabold whitespace-nowrap ${triStyle.valClass}`}
+                              >
                                 {row.val
                                   .toFixed(metric.decimals)
                                   .replace('.', ',')}{' '}
@@ -1026,7 +1122,7 @@ export const RegionalBenchmarkSection: React.FC<
                                     (row.val / chartScaleMax) * plotH
                                   );
                                   const y = padT + plotH - barH;
-                                  const isKh = row.code === '6108';
+                                  const triStyle = getWebTriLevelStyle(row.code);
 
                                   return (
                                     <g
@@ -1042,6 +1138,16 @@ export const RegionalBenchmarkSection: React.FC<
                                       }
                                       className="cursor-pointer"
                                     >
+                                      {triStyle.isHighlighted && (
+                                        <rect
+                                          x={cx - Math.max(barW + 8, slotW * 0.78) / 2}
+                                          y={padT - 10}
+                                          width={Math.max(barW + 8, slotW * 0.78)}
+                                          height={plotH + 14}
+                                          rx={7}
+                                          fill={triStyle.svgBackdropFill}
+                                        />
+                                      )}
                                       <rect
                                         x={cx - barW / 2}
                                         y={y}
@@ -1049,14 +1155,20 @@ export const RegionalBenchmarkSection: React.FC<
                                         height={barH}
                                         rx={5}
                                         fill={row.hex}
-                                        opacity={isHovered || isKh ? 1 : 0.82}
+                                        opacity={
+                                          isHovered || triStyle.isHighlighted
+                                            ? 1
+                                            : 0.8
+                                        }
                                       />
                                       <text
                                         x={cx}
                                         y={y - 6}
                                         textAnchor="middle"
                                         className={`text-[9.5px] font-mono-tabular ${
-                                          isKh || isHovered
+                                          triStyle.isHighlighted
+                                            ? triStyle.svgFillClass
+                                            : isHovered
                                             ? 'fill-[#0284C7] dark:fill-sky-400 font-extrabold'
                                             : 'fill-neutral-600 dark:fill-slate-300 font-bold'
                                         }`}
@@ -1070,11 +1182,7 @@ export const RegionalBenchmarkSection: React.FC<
                                         y={padT + plotH + 14}
                                         textAnchor="end"
                                         transform={`rotate(-32 ${cx} ${padT + plotH + 14})`}
-                                        className={`text-[9.5px] ${
-                                          isKh
-                                            ? 'fill-[#0284C7] dark:fill-sky-400 font-extrabold'
-                                            : 'fill-neutral-600 dark:fill-slate-400 font-semibold'
-                                        }`}
+                                        className={`text-[9.5px] ${triStyle.svgFillClass}`}
                                       >
                                         {row.shortName.slice(0, 12)}
                                       </text>
@@ -1119,7 +1227,7 @@ export const RegionalBenchmarkSection: React.FC<
                         {activeRows.map((row, idx) => {
                           const barKey = `${metric.statistic_id}_${row.code}`;
                           const isHovered = hoveredSingleKey === barKey;
-                          const isKapuasHulu = row.code === '6108';
+                          const triStyle = getWebTriLevelStyle(row.code);
                           const span = Math.max(0.01, maxRowVal - minRowVal * 0.9);
                           const baseFloor = Math.max(0, minRowVal * 0.9);
                           const dotPct = Math.min(
@@ -1144,8 +1252,8 @@ export const RegionalBenchmarkSection: React.FC<
                                 khIndicator && onSelectIndicator(khIndicator)
                               }
                               className={`relative grid grid-cols-12 items-center gap-2.5 px-2.5 py-2 rounded-xl transition-colors cursor-pointer ${
-                                isKapuasHulu
-                                  ? 'bg-sky-50/85 dark:bg-sky-950/45 border border-sky-200/80 dark:border-sky-800/70'
+                                triStyle.isHighlighted
+                                  ? triStyle.rowClass
                                   : isHovered
                                   ? 'bg-neutral-100/80 dark:bg-slate-800/70'
                                   : ''
@@ -1158,11 +1266,7 @@ export const RegionalBenchmarkSection: React.FC<
                                   </span>
                                 )}
                                 <span
-                                  className={`text-xs truncate ${
-                                    isKapuasHulu
-                                      ? 'font-extrabold text-[#0284C7] dark:text-sky-400'
-                                      : 'font-semibold text-neutral-700 dark:text-slate-200'
-                                  }`}
+                                  className={`text-xs truncate ${triStyle.nameClass}`}
                                 >
                                   {row.shortName}
                                 </span>
@@ -1178,7 +1282,9 @@ export const RegionalBenchmarkSection: React.FC<
                                   }}
                                 />
                                 <div
-                                  className="absolute w-3.5 h-3.5 rounded-full border-2 border-white dark:border-slate-900 shadow-xs transition-all duration-300 -translate-x-1/2"
+                                  className={`absolute rounded-full border-2 border-white dark:border-slate-900 shadow-xs transition-all duration-300 -translate-x-1/2 ${
+                                    triStyle.isHighlighted ? 'w-4 h-4' : 'w-3.5 h-3.5'
+                                  }`}
                                   style={{
                                     left: `${dotPct}%`,
                                     backgroundColor: row.hex,
@@ -1186,7 +1292,9 @@ export const RegionalBenchmarkSection: React.FC<
                                 />
                               </div>
 
-                              <div className="col-span-3 text-right font-mono-tabular text-xs font-extrabold whitespace-nowrap text-[#141414] dark:text-white">
+                              <div
+                                className={`col-span-3 text-right font-mono-tabular text-xs font-extrabold whitespace-nowrap ${triStyle.valClass}`}
+                              >
                                 {row.val
                                   .toFixed(metric.decimals)
                                   .replace('.', ',')}{' '}
@@ -1378,6 +1486,9 @@ export const RegionalBenchmarkSection: React.FC<
 
                                 if (pts.length === 0) return null;
                                 const isKh = code === '6108';
+                                const isProv = code === '6100';
+                                const isNas = code === '0000';
+                                const isRef = isKh || isProv || isNas;
                                 const pathD = pts
                                   .map(
                                     (p, idx) =>
@@ -1392,8 +1503,13 @@ export const RegionalBenchmarkSection: React.FC<
                                         d={pathD}
                                         fill="none"
                                         stroke={pal?.hex || '#0284C7'}
-                                        strokeWidth={isKh ? 3.2 : 2}
-                                        strokeOpacity={isKh ? 1 : 0.78}
+                                        strokeWidth={
+                                          isKh ? 3.2 : isRef ? 2.6 : 1.9
+                                        }
+                                        strokeOpacity={isRef ? 1 : 0.72}
+                                        strokeDasharray={
+                                          isNas ? '6 4' : undefined
+                                        }
                                         strokeLinecap="round"
                                         strokeLinejoin="round"
                                       />
@@ -1407,14 +1523,18 @@ export const RegionalBenchmarkSection: React.FC<
                                           p.yr === activeHoverYr
                                             ? isKh
                                               ? 5.5
-                                              : 4.5
+                                              : isRef
+                                              ? 5
+                                              : 4.2
                                             : isKh
-                                            ? 3.5
-                                            : 2.5
+                                            ? 3.6
+                                            : isRef
+                                            ? 3.2
+                                            : 2.4
                                         }
                                         fill="#FFFFFF"
                                         stroke={pal?.hex || '#0284C7'}
-                                        strokeWidth={isKh ? 2.6 : 2}
+                                        strokeWidth={isRef ? 2.5 : 1.9}
                                       />
                                     ))}
                                   </g>
@@ -1488,21 +1608,33 @@ export const RegionalBenchmarkSection: React.FC<
                                       );
                                       const bx = startX + ci * (subW + 2);
                                       const by = padT + plotH - barH;
-                                      return (
-                                        <rect
-                                          key={code}
-                                          x={bx}
-                                          y={by}
-                                          width={subW}
-                                          height={barH}
-                                          rx={2.5}
-                                          fill={pal?.hex || '#0284C7'}
-                                          opacity={
-                                            isActiveYr || code === '6108' ? 1 : 0.72
-                                          }
-                                        />
-                                      );
-                                    })}
+                                        const isRef =
+                                          code === '6108' ||
+                                          code === '6100' ||
+                                          code === '0000';
+                                        return (
+                                          <rect
+                                            key={code}
+                                            x={bx}
+                                            y={by}
+                                            width={subW}
+                                            height={barH}
+                                            rx={2.5}
+                                            fill={pal?.hex || '#0284C7'}
+                                            stroke={
+                                              isRef
+                                                ? isDarkMode
+                                                  ? '#F8FAFC'
+                                                  : '#0F172A'
+                                                : undefined
+                                            }
+                                            strokeWidth={isRef ? 0.75 : 0}
+                                            opacity={
+                                              isActiveYr || isRef ? 1 : 0.68
+                                            }
+                                          />
+                                        );
+                                      })}
                                     <text
                                       x={gx + groupW / 2}
                                       y={padT + plotH + 20}
@@ -1532,9 +1664,10 @@ export const RegionalBenchmarkSection: React.FC<
                                 (arahkan kursor ke tahun lain pada grafik)
                               </span>
                             </div>
-                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                            <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px]">
                               {checkedRegionCodes.map((code) => {
                                 const pal = REGION_COLOR_PALETTE[code];
+                                const triStyle = getWebTriLevelStyle(code);
                                 const ym = metric.yearlyByRegion[code] || {};
                                 const v = ym[activeHoverYr];
                                 const prevV =
@@ -1546,16 +1679,18 @@ export const RegionalBenchmarkSection: React.FC<
                                 return (
                                   <div
                                     key={code}
-                                    className="inline-flex items-center gap-1.5"
+                                    className={`inline-flex items-center gap-1.5 ${triStyle.chipClass}`}
                                   >
                                     <span
                                       className="w-2 h-2 rounded-full shrink-0"
                                       style={{ backgroundColor: pal?.hex || '#0284C7' }}
                                     />
-                                    <span className="font-semibold text-neutral-700 dark:text-slate-300">
+                                    <span className={triStyle.nameClass}>
                                       {pal?.shortName || code}:
                                     </span>
-                                    <span className="font-mono-tabular font-extrabold text-[#141414] dark:text-white">
+                                    <span
+                                      className={`font-mono-tabular font-extrabold ${triStyle.valClass}`}
+                                    >
                                       {typeof v === 'number'
                                         ? `${v.toFixed(metric.decimals).replace('.', ',')} ${metric.unit}`
                                         : '—'}

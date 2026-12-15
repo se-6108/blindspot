@@ -1743,6 +1743,78 @@ export function downloadCueCardSheetPng(
  * Renders either Single-Year ranked horizontal bars or Multi-Year trend lines,
  * with optional AI Analysis section appended cleanly.
  */
+export type BenchmarkPngChartType =
+  | 'horizontal_bar'
+  | 'vertical_bar'
+  | 'lollipop'
+  | 'multi_line'
+  | 'grouped_bar';
+
+export type TrajectoryLineStyle = 'solid' | 'dashed' | 'dotted' | 'dashdot';
+
+function getCanvasLineDash(style: TrajectoryLineStyle): number[] {
+  switch (style) {
+    case 'dashed':
+      return [8, 5];
+    case 'dotted':
+      return [2.5, 4.5];
+    case 'dashdot':
+      return [9, 4, 2.5, 4];
+    default:
+      return [];
+  }
+}
+
+interface TriLevelPngStyle {
+  isHighlighted: boolean;
+  labelTag: string;
+  rowBg: string;
+  rowBorder: string;
+  textColor: string;
+  accentHex: string;
+}
+
+function getTriLevelPngStyle(code: string, isDark: boolean): TriLevelPngStyle {
+  if (code === '6108') {
+    return {
+      isHighlighted: true,
+      labelTag: 'UTAMA',
+      rowBg: isDark ? 'rgba(2, 132, 199, 0.20)' : 'rgba(224, 242, 254, 0.85)',
+      rowBorder: isDark ? 'rgba(56, 189, 248, 0.55)' : 'rgba(2, 132, 199, 0.42)',
+      textColor: isDark ? '#38BDF8' : '#0284C7',
+      accentHex: '#0284C7',
+    };
+  }
+  if (code === '6100') {
+    return {
+      isHighlighted: true,
+      labelTag: 'PROV',
+      rowBg: isDark ? 'rgba(79, 70, 229, 0.22)' : 'rgba(238, 242, 255, 0.92)',
+      rowBorder: isDark ? 'rgba(129, 140, 248, 0.55)' : 'rgba(79, 70, 229, 0.38)',
+      textColor: isDark ? '#A5B4FC' : '#4338CA',
+      accentHex: '#4F46E5',
+    };
+  }
+  if (code === '0000') {
+    return {
+      isHighlighted: true,
+      labelTag: 'NAS',
+      rowBg: isDark ? 'rgba(217, 119, 6, 0.20)' : 'rgba(254, 243, 199, 0.82)',
+      rowBorder: isDark ? 'rgba(251, 191, 36, 0.52)' : 'rgba(217, 119, 6, 0.42)',
+      textColor: isDark ? '#FCD34D' : '#B45309',
+      accentHex: '#D97706',
+    };
+  }
+  return {
+    isHighlighted: false,
+    labelTag: '',
+    rowBg: 'transparent',
+    rowBorder: 'transparent',
+    textColor: isDark ? '#F1F5F9' : '#141414',
+    accentHex: REGION_COLOR_PALETTE[code]?.hex || '#64748B',
+  };
+}
+
 export function downloadRegionalBenchmarkCardPng(params: {
   statisticId: string;
   title: string;
@@ -1751,6 +1823,7 @@ export function downloadRegionalBenchmarkCardPng(params: {
   directionSemantics: 'higher_is_better' | 'lower_is_better';
   sourceNote?: string;
   yearMode: '1Y' | 'MULTI';
+  chartType?: BenchmarkPngChartType;
   selectedYear: string;
   singleYearRows: {
     code: string;
@@ -1787,11 +1860,14 @@ export function downloadRegionalBenchmarkCardPng(params: {
     subBrand = "Revealing the facts you didn't see coming.",
   } = params;
 
+  const resolvedChartType: BenchmarkPngChartType =
+    params.chartType || (yearMode === '1Y' ? 'horizontal_bar' : 'multi_line');
+
   const isDark = resolveIsDark(params.isDarkMode);
   const pal = getExportPalette(isDark);
   const ai = params.includeAiAnalysis && params.aiAnalysis ? params.aiAnalysis : null;
 
-  const logicalW = 1200;
+  const logicalW = 1220;
   const cardX = 36;
   const cardY = 30;
   const cardW = logicalW - 72;
@@ -1799,15 +1875,18 @@ export function downloadRegionalBenchmarkCardPng(params: {
   const contentW = cardW - 88;
 
   const chartAreaH =
-    yearMode === '1Y'
-      ? Math.max(300, singleYearRows.length * 46 + 70)
-      : 430;
+    resolvedChartType === 'horizontal_bar' || resolvedChartType === 'lollipop'
+      ? Math.max(300, singleYearRows.length * 46 + 68)
+      : resolvedChartType === 'vertical_bar'
+      ? 455
+      : 460;
 
   const measureCanvas = document.createElement('canvas');
   const mctx = measureCanvas.getContext('2d');
   const aiLayout = ai && mctx ? measureAiAnalysisLayout(mctx, ai, contentW) : null;
 
-  const baseCardH = 190 + chartAreaH + 100;
+  const triLegendH = 34;
+  const baseCardH = 192 + triLegendH + chartAreaH + 104;
   const cardH = baseCardH + (aiLayout ? aiLayout.totalH + 28 : 0);
   const logicalH = cardH + 60;
 
@@ -1833,12 +1912,16 @@ export function downloadRegionalBenchmarkCardPng(params: {
   ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Top Accent Bar
+  // Top tricolor reference stripe (Kapuas Hulu Sky + Prov Kalbar Indigo + Nasional Amber)
   ctx.save();
   drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
   ctx.clip();
   ctx.fillStyle = '#0284C7';
-  ctx.fillRect(cardX, cardY, cardW, 8);
+  ctx.fillRect(cardX, cardY, cardW * 0.56, 8);
+  ctx.fillStyle = '#4F46E5';
+  ctx.fillRect(cardX + cardW * 0.56, cardY, cardW * 0.24, 8);
+  ctx.fillStyle = '#D97706';
+  ctx.fillRect(cardX + cardW * 0.8, cardY, cardW * 0.2, 8);
   ctx.restore();
 
   const regionCount = yearMode === '1Y' ? singleYearRows.length : multiSeries.length;
@@ -1847,13 +1930,21 @@ export function downloadRegionalBenchmarkCardPng(params: {
       ? `${multiYears[0]}–${multiYears[multiYears.length - 1]}`
       : selectedYear;
 
+  const chartTypeLabelMap: Record<BenchmarkPngChartType, string> = {
+    horizontal_bar: 'BATANG HORIZONTAL',
+    vertical_bar: 'BATANG VERTIKAL',
+    lollipop: 'LOLLIPOP',
+    multi_line: 'GARIS TREN MULTI-TAHUN',
+    grouped_bar: 'BATANG BERKELOMPOK',
+  };
+
   // Kicker + Brand
   ctx.fillStyle = pal.accentText;
-  ctx.font = '800 13px "Montserrat", sans-serif';
+  ctx.font = '800 12.5px "Montserrat", sans-serif';
   ctx.fillText(
     `PERBANDINGAN WILAYAH · ${
       yearMode === '1Y' ? `TAHUN ${selectedYear}` : `DERET ${multiRangeLabel}`
-    }`,
+    } · ${chartTypeLabelMap[resolvedChartType]}`,
     padX,
     cardY + 46
   );
@@ -1866,10 +1957,11 @@ export function downloadRegionalBenchmarkCardPng(params: {
 
   ctx.fillStyle = pal.inkPrimary;
   ctx.font = '800 25px "Montserrat", sans-serif';
-  ctx.fillText(title, padX, cardY + 84);
+  const titleLines = splitWrappedLines(ctx, title, contentW - 220, 1);
+  ctx.fillText(titleLines[0] || title, padX, cardY + 84);
 
   ctx.fillStyle = pal.inkMuted;
-  ctx.font = '600 13.5px "Montserrat", sans-serif';
+  ctx.font = '600 13px "Montserrat", sans-serif';
   ctx.fillText(
     `Satuan: ${unit} · ${
       directionSemantics === 'lower_is_better'
@@ -1877,12 +1969,42 @@ export function downloadRegionalBenchmarkCardPng(params: {
         : 'Semakin tinggi semakin baik'
     } · ${regionCount} wilayah dibandingkan`,
     padX,
-    cardY + 112
+    cardY + 111
   );
+
+  // Tri-Level Reference Highlight Key Strip
+  const keyY = cardY + 132;
+  const keyItems = [
+    { code: '6108', label: 'Sorotan Utama: Kab. Kapuas Hulu' },
+    { code: '6100', label: 'Acuan Provinsi: Prov. Kalbar' },
+    { code: '0000', label: 'Acuan Nasional: Indonesia' },
+  ];
+  let keyX = padX;
+  keyItems.forEach((ki) => {
+    const st = getTriLevelPngStyle(ki.code, isDark);
+    ctx.font = '700 11.5px "Montserrat", sans-serif';
+    const textW = ctx.measureText(ki.label).width;
+    const chipW = textW + 28;
+    drawRoundedRect(ctx, keyX, keyY, chipW, 24, 8);
+    ctx.fillStyle = st.rowBg;
+    ctx.fill();
+    ctx.strokeStyle = st.rowBorder;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(keyX + 12, keyY + 12, 4, 0, Math.PI * 2);
+    ctx.fillStyle = st.accentHex;
+    ctx.fill();
+
+    ctx.fillStyle = st.textColor;
+    ctx.fillText(ki.label, keyX + 21, keyY + 16);
+    keyX += chipW + 10;
+  });
 
   // Chart Container
   const chartX = padX;
-  const chartY = cardY + 136;
+  const chartY = keyY + triLegendH + 4;
   const chartW = contentW;
 
   drawRoundedRect(ctx, chartX, chartY, chartW, chartAreaH, 20);
@@ -1892,41 +2014,49 @@ export function downloadRegionalBenchmarkCardPng(params: {
   ctx.lineWidth = 1.3;
   ctx.stroke();
 
-  if (yearMode === '1Y') {
+  if (resolvedChartType === 'horizontal_bar') {
     const maxVal = Math.max(...singleYearRows.map((r) => Math.abs(r.val)), 0.01);
-    const labelW = 200;
-    const valColW = 128;
+    const labelW = 248;
+    const valColW = 134;
     const barTrackW = chartW - labelW - valColW - 60;
-    const startRowY = chartY + 36;
+    const startRowY = chartY + 34;
     const rowStep = 46;
 
     singleYearRows.forEach((row, idx) => {
       const yCenter = startRowY + idx * rowStep + 14;
-      const isKh = row.code === '6108';
+      const hi = getTriLevelPngStyle(row.code, isDark);
       const barColor =
-        row.hex || (isKh ? '#0284C7' : REGION_COLOR_PALETTE[row.code]?.hex || '#64748B');
+        row.hex || REGION_COLOR_PALETTE[row.code]?.hex || '#64748B';
 
-      if (isKh) {
-        drawRoundedRect(ctx, chartX + 14, yCenter - 19, chartW - 28, 38, 10);
-        ctx.fillStyle = pal.accentSoftBg;
+      if (hi.isHighlighted) {
+        drawRoundedRect(ctx, chartX + 14, yCenter - 19, chartW - 28, 38, 11);
+        ctx.fillStyle = hi.rowBg;
         ctx.fill();
+        ctx.strokeStyle = hi.rowBorder;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
       }
 
-      ctx.fillStyle = isKh ? pal.accentText : pal.inkPrimary;
-      ctx.font = `${isKh ? '800' : '600'} 13.5px "Montserrat", sans-serif`;
-      ctx.fillText(`${idx + 1}. ${row.shortName}`, chartX + 28, yCenter + 5);
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkPrimary;
+      ctx.font = `${hi.isHighlighted ? '800' : '600'} 13px "Montserrat", sans-serif`;
+      const rowTitle = `${idx + 1}. ${row.shortName}`;
+      ctx.fillText(
+        splitWrappedLines(ctx, rowTitle, labelW - 14, 1)[0] || rowTitle,
+        chartX + 26,
+        yCenter + 5
+      );
 
-      const trackX = chartX + labelW + 24;
-      drawRoundedRect(ctx, trackX, yCenter - 10, barTrackW, 20, 8);
-      ctx.fillStyle = isDark ? 'rgba(51,65,85,0.45)' : 'rgba(226,232,240,0.65)';
+      const trackX = chartX + labelW + 20;
+      drawRoundedRect(ctx, trackX, yCenter - 9, barTrackW, 18, 7);
+      ctx.fillStyle = isDark ? 'rgba(51,65,85,0.45)' : 'rgba(226,232,240,0.72)';
       ctx.fill();
 
       const fillW = Math.max(8, (Math.max(0, row.val) / maxVal) * barTrackW);
-      drawRoundedRect(ctx, trackX, yCenter - 10, fillW, 20, 8);
+      drawRoundedRect(ctx, trackX, yCenter - 9, fillW, 18, 7);
       ctx.fillStyle = barColor;
       ctx.fill();
 
-      ctx.fillStyle = isKh ? pal.accentText : pal.inkPrimary;
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkPrimary;
       ctx.font = '800 13.5px "Montserrat", sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(
@@ -1936,31 +2066,321 @@ export function downloadRegionalBenchmarkCardPng(params: {
       );
       ctx.textAlign = 'left';
     });
-  } else {
-    // MULTI-YEAR LINE COMPARISON
-    const legendY = chartY + 28;
-    let legX = chartX + 26;
-    let legRowY = legendY;
+  } else if (resolvedChartType === 'lollipop') {
+    const vals = singleYearRows.map((r) => r.val);
+    const minRowVal = vals.length > 0 ? Math.min(...vals) : 0;
+    const maxRowVal = vals.length > 0 ? Math.max(...vals) : 10;
+    const baseFloor = Math.max(0, minRowVal * 0.9);
+    const span = Math.max(0.01, maxRowVal - baseFloor);
+
+    const labelW = 248;
+    const valColW = 134;
+    const trackW = chartW - labelW - valColW - 68;
+    const startRowY = chartY + 34;
+    const rowStep = 46;
+
+    singleYearRows.forEach((row, idx) => {
+      const yCenter = startRowY + idx * rowStep + 14;
+      const hi = getTriLevelPngStyle(row.code, isDark);
+      const dotColor =
+        row.hex || REGION_COLOR_PALETTE[row.code]?.hex || '#64748B';
+
+      if (hi.isHighlighted) {
+        drawRoundedRect(ctx, chartX + 14, yCenter - 19, chartW - 28, 38, 11);
+        ctx.fillStyle = hi.rowBg;
+        ctx.fill();
+        ctx.strokeStyle = hi.rowBorder;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkPrimary;
+      ctx.font = `${hi.isHighlighted ? '800' : '600'} 13px "Montserrat", sans-serif`;
+      const rowTitle = `${idx + 1}. ${row.shortName}`;
+      ctx.fillText(
+        splitWrappedLines(ctx, rowTitle, labelW - 14, 1)[0] || rowTitle,
+        chartX + 26,
+        yCenter + 5
+      );
+
+      const trackX = chartX + labelW + 22;
+      const dotRatio = Math.min(
+        0.96,
+        Math.max(0.06, (row.val - baseFloor) / (span * 1.12))
+      );
+      const dotX = trackX + dotRatio * trackW;
+
+      // Full baseline rail
+      ctx.beginPath();
+      ctx.moveTo(trackX, yCenter);
+      ctx.lineTo(trackX + trackW, yCenter);
+      ctx.strokeStyle = isDark ? 'rgba(71,85,105,0.65)' : 'rgba(203,213,225,0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Colored lollipop stem
+      ctx.beginPath();
+      ctx.moveTo(trackX, yCenter);
+      ctx.lineTo(dotX, yCenter);
+      ctx.strokeStyle = dotColor;
+      ctx.lineWidth = hi.isHighlighted ? 4.5 : 3.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Soft outer halo for highlighted tri-level benchmarks
+      if (hi.isHighlighted) {
+        ctx.beginPath();
+        ctx.arc(dotX, yCenter, 11.5, 0, Math.PI * 2);
+        ctx.fillStyle = dotColor;
+        ctx.globalAlpha = 0.22;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Lollipop head dot
+      ctx.beginPath();
+      ctx.arc(dotX, yCenter, hi.isHighlighted ? 7.5 : 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
+      ctx.strokeStyle = pal.cardBg;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkPrimary;
+      ctx.font = '800 13.5px "Montserrat", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        `${row.val.toFixed(decimals).replace('.', ',')} ${unit}`,
+        chartX + chartW - 26,
+        yCenter + 5
+      );
+      ctx.textAlign = 'left';
+    });
+  } else if (resolvedChartType === 'vertical_bar') {
+    const maxVal = Math.max(...singleYearRows.map((r) => Math.abs(r.val)), 0.01) * 1.14;
+    const plotL = chartX + 68;
+    const plotR = chartX + chartW - 28;
+    const plotT = chartY + 38;
+    const plotB = chartY + chartAreaH - 118;
+    const plotW = plotR - plotL;
+    const plotH = plotB - plotT;
+
+    // Horizontal gridlines
+    for (let g = 0; g <= 4; g++) {
+      const ratio = g / 4;
+      const gy = plotB - ratio * plotH;
+      const gVal = ratio * maxVal;
+      ctx.save();
+      ctx.beginPath();
+      if (g > 0) ctx.setLineDash([4, 4]);
+      ctx.moveTo(plotL, gy);
+      ctx.lineTo(plotR, gy);
+      ctx.strokeStyle = pal.gridLine;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = pal.inkMuted;
+      ctx.font = '600 11px "Montserrat", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(gVal.toFixed(1).replace('.', ','), plotL - 10, gy + 4);
+    }
+    ctx.textAlign = 'left';
+
+    const count = Math.max(1, singleYearRows.length);
+    const slotW = plotW / count;
+    const barW = Math.min(48, Math.max(16, slotW * 0.58));
+
+    singleYearRows.forEach((row, idx) => {
+      const hi = getTriLevelPngStyle(row.code, isDark);
+      const barColor =
+        row.hex || REGION_COLOR_PALETTE[row.code]?.hex || '#64748B';
+      const cx = plotL + slotW * idx + slotW / 2;
+      const barH = Math.max(6, (Math.max(0, row.val) / maxVal) * plotH);
+      const by = plotB - barH;
+
+      // Subtle vertical highlight lane for 6108, 6100, 0000
+      if (hi.isHighlighted) {
+        drawRoundedRect(
+          ctx,
+          cx - slotW * 0.44,
+          plotT - 12,
+          slotW * 0.88,
+          plotH + 14,
+          10
+        );
+        ctx.fillStyle = hi.rowBg;
+        ctx.fill();
+        ctx.strokeStyle = hi.rowBorder;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      drawRoundedRect(ctx, cx - barW / 2, by, barW, barH, 7);
+      ctx.fillStyle = barColor;
+      ctx.fill();
+
+      // Value above bar
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkPrimary;
+      ctx.font = `${hi.isHighlighted ? '800' : '700'} 11.5px "Montserrat", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(row.val.toFixed(decimals).replace('.', ','), cx, by - 8);
+
+      // Angled X-axis region name
+      ctx.save();
+      ctx.translate(cx, plotB + 14);
+      ctx.rotate((-32 * Math.PI) / 180);
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkSecondary;
+      ctx.font = `${hi.isHighlighted ? '800' : '600'} 11.5px "Montserrat", sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.fillText(row.shortName.slice(0, 18), 0, 4);
+      ctx.restore();
+    });
+    ctx.textAlign = 'left';
+  } else if (resolvedChartType === 'grouped_bar') {
+    // Legend row
+    let legX = chartX + 24;
+    let legRowY = chartY + 28;
     multiSeries.forEach((s) => {
-      const col =
-        s.hex || (s.code === '6108' ? '#0284C7' : REGION_COLOR_PALETTE[s.code]?.hex || '#64748B');
-      ctx.font = '700 11.5px "Montserrat", sans-serif';
-      const itemW = ctx.measureText(s.shortName).width + 32;
+      const hi = getTriLevelPngStyle(s.code, isDark);
+      const col = s.hex || REGION_COLOR_PALETTE[s.code]?.hex || '#64748B';
+      ctx.font = `${hi.isHighlighted ? '800' : '700'} 11.5px "Montserrat", sans-serif`;
+      const itemW = ctx.measureText(s.shortName).width + 34;
       if (legX + itemW > chartX + chartW - 24) {
-        legX = chartX + 26;
+        legX = chartX + 24;
         legRowY += 24;
+      }
+      if (hi.isHighlighted) {
+        drawRoundedRect(ctx, legX - 4, legRowY - 14, itemW - 6, 20, 6);
+        ctx.fillStyle = hi.rowBg;
+        ctx.fill();
+        ctx.strokeStyle = hi.rowBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
       ctx.beginPath();
       ctx.arc(legX + 6, legRowY - 4, 4.5, 0, Math.PI * 2);
       ctx.fillStyle = col;
       ctx.fill();
-      ctx.fillStyle = s.code === '6108' ? pal.accentText : pal.inkSecondary;
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkSecondary;
+      ctx.fillText(s.shortName, legX + 16, legRowY);
+      legX += itemW;
+    });
+
+    const plotL = chartX + 68;
+    const plotR = chartX + chartW - 28;
+    const plotT = legRowY + 26;
+    const plotB = chartY + chartAreaH - 46;
+    const plotW = plotR - plotL;
+    const plotH = plotB - plotT;
+
+    const allVals = multiSeries
+      .flatMap((s) => s.values)
+      .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
+    const minVal = allVals.length > 0 ? Math.min(0, ...allVals) : 0;
+    const maxVal = (allVals.length > 0 ? Math.max(...allVals) : 10) * 1.12;
+    const span = maxVal - minVal || 1;
+
+    for (let g = 0; g <= 4; g++) {
+      const ratio = g / 4;
+      const gy = plotB - ratio * plotH;
+      const gVal = minVal + ratio * span;
+      ctx.save();
+      ctx.beginPath();
+      if (g > 0) ctx.setLineDash([4, 4]);
+      ctx.moveTo(plotL, gy);
+      ctx.lineTo(plotR, gy);
+      ctx.strokeStyle = pal.gridLine;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = pal.inkMuted;
+      ctx.font = '600 11px "Montserrat", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(gVal.toFixed(1).replace('.', ','), plotL - 10, gy + 4);
+    }
+    ctx.textAlign = 'left';
+
+    const yearCount = Math.max(1, multiYears.length);
+    const groupW = plotW / yearCount;
+    const seriesCount = Math.max(1, multiSeries.length);
+
+    multiYears.forEach((yr, yi) => {
+      const gx = plotL + yi * groupW;
+      const usableW = Math.max(24, groupW - 22);
+      const gap = seriesCount > 8 ? 2 : 4;
+      const subW = Math.max(5, Math.min(26, (usableW - gap * (seriesCount - 1)) / seriesCount));
+      const totalBarsW = seriesCount * subW + (seriesCount - 1) * gap;
+      const startX = gx + (groupW - totalBarsW) / 2;
+
+      multiSeries.forEach((s, ci) => {
+        const v = s.values[yi];
+        if (typeof v !== 'number' || Number.isNaN(v)) return;
+        const hi = getTriLevelPngStyle(s.code, isDark);
+        const col = s.hex || REGION_COLOR_PALETTE[s.code]?.hex || '#64748B';
+        const barH = Math.max(4, ((v - minVal) / span) * plotH);
+        const bx = startX + ci * (subW + gap);
+        const by = plotB - barH;
+
+        drawRoundedRect(ctx, bx, by, subW, barH, Math.min(5, subW / 3));
+        ctx.fillStyle = col;
+        ctx.globalAlpha = hi.isHighlighted ? 1 : 0.76;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        if (hi.isHighlighted) {
+          ctx.strokeStyle = pal.cardBg;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          if (seriesCount <= 6) {
+            ctx.fillStyle = hi.textColor;
+            ctx.font = '800 9.5px "Montserrat", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(v.toFixed(decimals).replace('.', ','), bx + subW / 2, by - 5);
+          }
+        }
+      });
+
+      ctx.fillStyle = pal.inkPrimary;
+      ctx.font = '800 12px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(yr, gx + groupW / 2, plotB + 26);
+    });
+    ctx.textAlign = 'left';
+  } else {
+    // MULTI-YEAR LINE COMPARISON (with tri-level emphasis + de-overlapped labels)
+    let legX = chartX + 24;
+    let legRowY = chartY + 28;
+    multiSeries.forEach((s) => {
+      const hi = getTriLevelPngStyle(s.code, isDark);
+      const col = s.hex || REGION_COLOR_PALETTE[s.code]?.hex || '#64748B';
+      ctx.font = `${hi.isHighlighted ? '800' : '700'} 11.5px "Montserrat", sans-serif`;
+      const itemW = ctx.measureText(s.shortName).width + 34;
+      if (legX + itemW > chartX + chartW - 24) {
+        legX = chartX + 24;
+        legRowY += 24;
+      }
+      if (hi.isHighlighted) {
+        drawRoundedRect(ctx, legX - 4, legRowY - 14, itemW - 6, 20, 6);
+        ctx.fillStyle = hi.rowBg;
+        ctx.fill();
+        ctx.strokeStyle = hi.rowBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(legX + 6, legRowY - 4, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.fillStyle = hi.isHighlighted ? hi.textColor : pal.inkSecondary;
       ctx.fillText(s.shortName, legX + 16, legRowY);
       legX += itemW;
     });
 
     const plotL = chartX + 66;
-    const plotR = chartX + chartW - 86;
+    const plotR = chartX + chartW - 235;
     const plotT = legRowY + 26;
     const plotB = chartY + chartAreaH - 46;
     const plotW = plotR - plotL;
@@ -2006,14 +2426,25 @@ export function downloadRegionalBenchmarkCardPng(params: {
     });
     ctx.textAlign = 'left';
 
-    const ordered = [...multiSeries].sort((a, b) =>
-      a.code === '6108' ? 1 : b.code === '6108' ? -1 : 0
+    const priorityRank = (code: string) =>
+      code === '6108' ? 3 : code === '6100' ? 2 : code === '0000' ? 1 : 0;
+    const ordered = [...multiSeries].sort(
+      (a, b) => priorityRank(a.code) - priorityRank(b.code)
     );
 
+    const endLabels: {
+      code: string;
+      x: number;
+      rawY: number;
+      y: number;
+      text: string;
+      col: string;
+      hi: TriLevelPngStyle;
+    }[] = [];
+
     ordered.forEach((s) => {
-      const isKh = s.code === '6108';
-      const col =
-        s.hex || (isKh ? '#0284C7' : REGION_COLOR_PALETTE[s.code]?.hex || '#64748B');
+      const hi = getTriLevelPngStyle(s.code, isDark);
+      const col = s.hex || REGION_COLOR_PALETTE[s.code]?.hex || '#64748B';
       const pts: { x: number; y: number; v: number }[] = [];
       s.values.forEach((v, idx) => {
         if (typeof v !== 'number' || Number.isNaN(v)) return;
@@ -2035,35 +2466,86 @@ export function downloadRegionalBenchmarkCardPng(params: {
       for (let i = 0; i < pts.length - 1; i++) {
         const p0 = pts[i];
         const p1 = pts[i + 1];
-        const cpx1 = p0.x + (p1.x - p0.x) * 0.45;
-        const cpx2 = p0.x + (p1.x - p0.x) * 0.55;
-        ctx.bezierCurveTo(cpx1, p0.y, cpx2, p1.y, p1.x, p1.y);
+        const dx = p1.x - p0.x;
+        ctx.bezierCurveTo(p0.x + dx / 3, p0.y, p0.x + (2 * dx) / 3, p1.y, p1.x, p1.y);
       }
       ctx.strokeStyle = col;
-      ctx.lineWidth = isKh ? 3.8 : 2.2;
+      ctx.lineWidth = s.code === '6108' ? 4 : hi.isHighlighted ? 3.2 : 2;
+      if (s.code === '0000') ctx.setLineDash([7, 4]);
       ctx.lineCap = 'round';
       ctx.stroke();
+      ctx.setLineDash([]);
 
       pts.forEach((pt, idx) => {
+        const isLast = idx === pts.length - 1;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, isKh ? 4.8 : 3.2, 0, Math.PI * 2);
-        ctx.fillStyle = pal.cardBg;
+        ctx.arc(
+          pt.x,
+          pt.y,
+          isLast ? (hi.isHighlighted ? 5.6 : 4.2) : hi.isHighlighted ? 3.8 : 2.8,
+          0,
+          Math.PI * 2
+        );
+        ctx.fillStyle = isLast ? col : pal.cardBg;
         ctx.fill();
-        ctx.strokeStyle = col;
-        ctx.lineWidth = isKh ? 2.6 : 1.8;
+        ctx.strokeStyle = isLast ? pal.cardBg : col;
+        ctx.lineWidth = hi.isHighlighted ? 2.4 : 1.8;
         ctx.stroke();
-
-        if (idx === pts.length - 1) {
-          ctx.fillStyle = isKh ? pal.accentText : pal.inkSecondary;
-          ctx.font = `${isKh ? '800' : '600'} 11.5px "Montserrat", sans-serif`;
-          ctx.fillText(
-            `${pt.v.toFixed(decimals).replace('.', ',')}`,
-            pt.x + 10,
-            pt.y + 4
-          );
-        }
       });
       ctx.restore();
+
+      const lastPt = pts[pts.length - 1];
+      endLabels.push({
+        code: s.code,
+        x: lastPt.x,
+        rawY: lastPt.y,
+        y: lastPt.y,
+        text: `${s.shortName} · ${lastPt.v.toFixed(decimals).replace('.', ',')}`,
+        col,
+        hi,
+      });
+    });
+
+    // De-overlap right-hand labels
+    endLabels.sort((a, b) => a.rawY - b.rawY);
+    const minGap = 20;
+    for (let i = 1; i < endLabels.length; i++) {
+      if (endLabels[i].y - endLabels[i - 1].y < minGap) {
+        endLabels[i].y = endLabels[i - 1].y + minGap;
+      }
+    }
+    for (let i = endLabels.length - 1; i >= 0; i--) {
+      if (endLabels[i].y > plotB - 4) endLabels[i].y = plotB - 4;
+      if (i > 0 && endLabels[i].y - endLabels[i - 1].y < minGap) {
+        endLabels[i - 1].y = endLabels[i].y - minGap;
+      }
+    }
+
+    endLabels.forEach((lbl) => {
+      const lx = plotR + 14;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(lbl.x + 6, lbl.rawY);
+      ctx.lineTo(lx - 4, lbl.y);
+      ctx.strokeStyle = lbl.col;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+
+      if (lbl.hi.isHighlighted) {
+        ctx.font = '800 11px "Montserrat", sans-serif';
+        const tw = ctx.measureText(lbl.text).width;
+        drawRoundedRect(ctx, lx - 4, lbl.y - 10, Math.min(214, tw + 10), 19, 6);
+        ctx.fillStyle = lbl.hi.rowBg;
+        ctx.fill();
+        ctx.strokeStyle = lbl.hi.rowBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.fillStyle = lbl.hi.isHighlighted ? lbl.hi.textColor : lbl.col;
+      ctx.font = `${lbl.hi.isHighlighted ? '800' : '700'} 11px "Montserrat", sans-serif`;
+      ctx.fillText(lbl.text, lx, lbl.y + 3.5);
     });
   }
 
@@ -2105,7 +2587,9 @@ export function downloadRegionalBenchmarkCardPng(params: {
   const aiSuffix = aiLayout ? '_Dengan_Analisis_AI' : '';
   const modeSuffix = yearMode === '1Y' ? `_${selectedYear}` : '_MultiTahun';
   const link = document.createElement('a');
-  link.download = `Blindspot_Komparasi_${statisticId}${modeSuffix}${aiSuffix}_${isDark ? 'Dark' : 'Light'}_HD.png`;
+  link.download = `Blindspot_Komparasi_${statisticId}_${resolvedChartType}${modeSuffix}${aiSuffix}_${
+    isDark ? 'Dark' : 'Light'
+  }_HD.png`;
   link.href = canvas.toDataURL('image/png', 1.0);
   link.click();
 }
@@ -2486,7 +2970,7 @@ export interface MultiRegionCanvasExportSeries {
 }
 
 /**
- * High-Resolution (2x HiDPI) PNG Export for Kanvas Wilayah (Multi-Region / Multi-Level Trajectory Canvas)
+ * High-Resolution (2x HiDPI) PNG Export for Animasi Tren (1 or 2 Indicators with Dual Y-Axis)
  * Matches publication quality of single Kapuas Hulu card export and supports Light/Dark mode + optional AI Analysis.
  */
 export function downloadMultiRegionCanvasPng(params: {
@@ -2494,6 +2978,15 @@ export function downloadMultiRegionCanvasPng(params: {
   unit: string;
   decimals: number;
   directionSemantics: 'higher_is_better' | 'lower_is_better';
+  lineStyle1?: TrajectoryLineStyle;
+  secondaryMetric?: {
+    title: string;
+    unit: string;
+    decimals: number;
+    directionSemantics: 'higher_is_better' | 'lower_is_better';
+    lineStyle: TrajectoryLineStyle;
+    series: MultiRegionCanvasExportSeries[];
+  } | null;
   years: string[];
   activeYearIdx: number;
   series: MultiRegionCanvasExportSeries[];
@@ -2510,6 +3003,8 @@ export function downloadMultiRegionCanvasPng(params: {
     unit,
     decimals,
     directionSemantics,
+    lineStyle1 = 'solid',
+    secondaryMetric = null,
     years,
     activeYearIdx,
     series,
@@ -2521,6 +3016,7 @@ export function downloadMultiRegionCanvasPng(params: {
 
   if (years.length === 0 || series.length === 0) return;
 
+  const isDual = Boolean(secondaryMetric && secondaryMetric.series.length > 0);
   const isDark = resolveIsDark(params.isDarkMode);
   const pal = getExportPalette(isDark);
   const ai = params.includeAiAnalysis && params.aiAnalysis ? params.aiAnalysis : null;
@@ -2531,7 +3027,9 @@ export function downloadMultiRegionCanvasPng(params: {
   const yearRangeLabel =
     years.length > 1 ? `${years[0]}–${activeYear}` : activeYear;
 
-  const fmtVal = (v: number) => v.toFixed(decimals).replace('.', ',');
+  const fmtVal1 = (v: number) => v.toFixed(decimals).replace('.', ',');
+  const fmtVal2 = (v: number) =>
+    secondaryMetric ? v.toFixed(secondaryMetric.decimals).replace('.', ',') : '';
 
   // Build ranked snapshot at activeYear (fallback to latest value <= activeYear)
   const rankedRows = series
@@ -2560,9 +3058,28 @@ export function downloadMultiRegionCanvasPng(params: {
       }
       const delta =
         valAtActive !== null && prevVal !== null ? valAtActive - prevVal : null;
+
+      // Secondary indicator value for same region at activeYear
+      let secValAtActive: number | null = null;
+      if (secondaryMetric) {
+        const secSeries = secondaryMetric.series.find((ms) => ms.code === s.code);
+        if (secSeries) {
+          secValAtActive = secSeries.values[clampedIdx] ?? null;
+          if (secValAtActive === null) {
+            for (let i = clampedIdx - 1; i >= 0; i--) {
+              if (secSeries.values[i] !== null) {
+                secValAtActive = secSeries.values[i];
+                break;
+              }
+            }
+          }
+        }
+      }
+
       return {
         ...s,
         valAtActive,
+        secValAtActive,
         yearUsed,
         delta,
       };
@@ -2574,7 +3091,7 @@ export function downloadMultiRegionCanvasPng(params: {
       return directionSemantics === 'lower_is_better' ? av - bv : bv - av;
     });
 
-  const logicalW = 1260;
+  const logicalW = isDual ? 1380 : 1260;
   const cardX = 36;
   const cardY = 28;
   const cardW = logicalW - 72;
@@ -2582,12 +3099,13 @@ export function downloadMultiRegionCanvasPng(params: {
   const contentW = cardW - 88;
 
   // Measure dynamic heights
+  const dualLegendH = isDual ? 42 : 0;
   const legendRows = Math.max(1, Math.ceil(series.length / 4));
   const legendH = legendRows * 30 + 10;
-  const chartBoxH = 420;
+  const chartBoxH = isDual ? 465 : 425;
   const tableCols = rankedRows.length <= 4 ? Math.max(1, rankedRows.length) : 4;
   const tableRowsCount = Math.ceil(Math.min(rankedRows.length, 16) / tableCols);
-  const rankCardH = 82;
+  const rankCardH = isDual ? 102 : 82;
   const rankGap = 12;
   const rankSectionH =
     tableRowsCount > 0
@@ -2602,6 +3120,7 @@ export function downloadMultiRegionCanvasPng(params: {
   const logicalH =
     cardY * 2 +
     136 +
+    dualLegendH +
     legendH +
     chartBoxH +
     28 +
@@ -2635,15 +3154,15 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Top tricolor editorial stripe (Kapuas Hulu Sky + Kalbar Amber + Nasional Red)
+  // Top tricolor editorial stripe
   ctx.save();
   drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
   ctx.clip();
   ctx.fillStyle = '#0284C7';
   ctx.fillRect(cardX, cardY, cardW * 0.55, 9);
-  ctx.fillStyle = '#D97706';
+  ctx.fillStyle = '#4F46E5';
   ctx.fillRect(cardX + cardW * 0.55, cardY, cardW * 0.25, 9);
-  ctx.fillStyle = '#B80000';
+  ctx.fillStyle = '#D97706';
   ctx.fillRect(cardX + cardW * 0.8, cardY, cardW * 0.2, 9);
   ctx.restore();
 
@@ -2651,7 +3170,9 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.fillStyle = pal.accentText;
   ctx.font = '800 13px "Montserrat", sans-serif';
   ctx.fillText(
-    `ANIMASI TREN LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
+    isDual
+      ? `ANIMASI TREN DUAL INDIKATOR (DUAL SUMBU Y) · ${series.length} WILAYAH DIPILIH`
+      : `ANIMASI TREN LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
     padX,
     cardY + 46
   );
@@ -2662,25 +3183,91 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.font = '800 17px "Montserrat", sans-serif';
   ctx.fillText(brandName, brandTextX, cardY + 45);
 
+  const combinedTitle = isDual
+    ? `${indicatorTitle}  vs  ${secondaryMetric!.title}`
+    : indicatorTitle;
   ctx.fillStyle = pal.inkPrimary;
-  ctx.font = '800 25px "Montserrat", sans-serif';
-  const titleLines = splitWrappedLines(ctx, indicatorTitle, contentW - 220, 1);
-  ctx.fillText(titleLines[0] || indicatorTitle, padX, cardY + 84);
+  ctx.font = `800 ${isDual ? '21' : '25'}px "Montserrat", sans-serif`;
+  const titleLines = splitWrappedLines(ctx, combinedTitle, contentW - 220, 1);
+  ctx.fillText(titleLines[0] || combinedTitle, padX, cardY + 84);
 
   ctx.fillStyle = pal.inkMuted;
-  ctx.font = '600 13.5px "Montserrat", sans-serif';
+  ctx.font = '600 13px "Montserrat", sans-serif';
   const directionText =
     directionSemantics === 'lower_is_better'
       ? 'Semakin rendah semakin baik'
       : 'Semakin tinggi semakin baik';
   ctx.fillText(
-    `Rentang Grafik ${yearRangeLabel} · Tahun Sorotan ${activeYear} · Satuan: ${unit} · ${directionText}`,
+    isDual
+      ? `Rentang ${yearRangeLabel} · Sumbu Kiri: ${indicatorTitle} (${unit}) · Sumbu Kanan: ${secondaryMetric!.title} (${secondaryMetric!.unit})`
+      : `Rentang Grafik ${yearRangeLabel} · Tahun Sorotan ${activeYear} · Satuan: ${unit} · ${directionText}`,
     padX,
     cardY + 112
   );
 
-  // Legend pills row
-  let curY = cardY + 132;
+  let curY = cardY + 130;
+
+  // Dual-Indicator Line Style Key Bar
+  if (isDual && secondaryMetric) {
+    drawRoundedRect(ctx, padX, curY, contentW, 32, 10);
+    ctx.fillStyle = pal.subCardBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.subCardBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Swatch 1
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash(getCanvasLineDash(lineStyle1));
+    ctx.moveTo(padX + 16, curY + 16);
+    ctx.lineTo(padX + 48, curY + 16);
+    ctx.strokeStyle = pal.accentText;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(padX + 32, curY + 16, 4, 0, Math.PI * 2);
+    ctx.fillStyle = pal.accentText;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = pal.inkPrimary;
+    ctx.font = '800 12px "Montserrat", sans-serif';
+    const label1 = `Indikator 1 (Sumbu Kiri): ${indicatorTitle} (${unit})`;
+    ctx.fillText(label1, padX + 58, curY + 20);
+
+    // Swatch 2
+    const midX = padX + Math.floor(contentW * 0.52);
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash(getCanvasLineDash(secondaryMetric.lineStyle));
+    ctx.moveTo(midX, curY + 16);
+    ctx.lineTo(midX + 32, curY + 16);
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Diamond marker
+    ctx.translate(midX + 16, curY + 16);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(-3.5, -3.5, 7, 7);
+    ctx.restore();
+
+    ctx.fillStyle = pal.inkPrimary;
+    ctx.font = '800 12px "Montserrat", sans-serif';
+    const label2 = `Indikator 2 (Sumbu Kanan): ${secondaryMetric.title} (${secondaryMetric.unit})`;
+    ctx.fillText(
+      splitWrappedLines(ctx, label2, contentW * 0.44, 1)[0] || label2,
+      midX + 42,
+      curY + 20
+    );
+
+    curY += dualLegendH;
+  }
+
+  // Region Color Legend Row
   const legColW = Math.floor(contentW / 4);
   series.forEach((s, idx) => {
     const row = Math.floor(idx / 4);
@@ -2717,35 +3304,71 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  // Compute Y range across ALL years of selected series so scale stays stable
-  const allVals: number[] = [];
+  // Compute Y1 range across ALL years of primary series
+  const allVals1: number[] = [];
   series.forEach((s) => {
     s.values.forEach((v) => {
-      if (typeof v === 'number' && Number.isFinite(v)) allVals.push(v);
+      if (typeof v === 'number' && Number.isFinite(v)) allVals1.push(v);
     });
   });
-  const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
-  const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
-  const rawSpan = rawMax - rawMin || 1;
-  const minYVal = rawMin - rawSpan * 0.14;
-  const maxYVal = rawMax + rawSpan * 0.16;
-  const spanY = maxYVal - minYVal || 1;
+  const rawMin1 = allVals1.length > 0 ? Math.min(...allVals1) : 0;
+  const rawMax1 = allVals1.length > 0 ? Math.max(...allVals1) : 10;
+  const rawSpan1 = rawMax1 - rawMin1 || 1;
+  const minY1 = rawMin1 - rawSpan1 * 0.14;
+  const maxY1 = rawMax1 + rawSpan1 * 0.16;
+  const spanY1 = maxY1 - minY1 || 1;
 
-  const plotL = chartBoxX + 76;
-  const plotR = chartBoxX + chartBoxW - 285;
-  const plotT = chartBoxY + 40;
+  // Compute Y2 range if Dual Indicator active
+  let minY2 = 0;
+  let maxY2 = 10;
+  let spanY2 = 10;
+  if (isDual && secondaryMetric) {
+    const allVals2: number[] = [];
+    secondaryMetric.series.forEach((s) => {
+      s.values.forEach((v) => {
+        if (typeof v === 'number' && Number.isFinite(v)) allVals2.push(v);
+      });
+    });
+    const rawMin2 = allVals2.length > 0 ? Math.min(...allVals2) : 0;
+    const rawMax2 = allVals2.length > 0 ? Math.max(...allVals2) : 10;
+    const rawSpan2 = rawMax2 - rawMin2 || 1;
+    minY2 = rawMin2 - rawSpan2 * 0.14;
+    maxY2 = rawMax2 + rawSpan2 * 0.16;
+    spanY2 = maxY2 - minY2 || 1;
+  }
+
+  const plotL = chartBoxX + 82;
+  const rightAxisWidth = isDual ? 76 : 0;
+  const labelLaneW = isDual ? 315 : 285;
+  const plotR = chartBoxX + chartBoxW - rightAxisWidth - labelLaneW;
+  const plotT = chartBoxY + 46;
   const plotB = chartBoxY + chartBoxH - 54;
   const plotW = plotR - plotL;
   const plotH = plotB - plotT;
 
   const getX = (idx: number) =>
     years.length > 1 ? plotL + (idx / (years.length - 1)) * plotW : plotL + plotW / 2;
-  const getY = (val: number) => plotB - ((val - minYVal) / spanY) * plotH;
+  const getY1 = (val: number) => plotB - ((val - minY1) / spanY1) * plotH;
+  const getY2 = (val: number) => plotB - ((val - minY2) / spanY2) * plotH;
 
-  // Horizontal grid lines + Y ticks
+  // Axis Unit Headers
+  ctx.fillStyle = pal.accentText;
+  ctx.font = '800 11px "Montserrat", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`← ${unit}`, plotL, plotT - 18);
+
+  if (isDual && secondaryMetric) {
+    ctx.fillStyle = '#D97706';
+    ctx.font = '800 11px "Montserrat", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${secondaryMetric.unit} →`, plotR + rightAxisWidth - 8, plotT - 18);
+    ctx.textAlign = 'left';
+  }
+
+  // Horizontal grid lines + Left Y1 ticks (+ Right Y2 ticks if dual)
   [0, 0.25, 0.5, 0.75, 1].forEach((ratio) => {
     const yPos = plotB - ratio * plotH;
-    const tickVal = minYVal + ratio * spanY;
+    const tickVal1 = minY1 + ratio * spanY1;
     ctx.save();
     ctx.beginPath();
     ctx.setLineDash([4, 4]);
@@ -2757,16 +3380,24 @@ export function downloadMultiRegionCanvasPng(params: {
     ctx.restore();
 
     ctx.fillStyle = pal.inkMuted;
-    ctx.font = '700 12px "Montserrat", sans-serif';
+    ctx.font = '700 11.5px "Montserrat", sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(fmtVal(tickVal), plotL - 12, yPos + 4);
+    ctx.fillText(fmtVal1(tickVal1), plotL - 12, yPos + 4);
+
+    if (isDual && secondaryMetric) {
+      const tickVal2 = minY2 + ratio * spanY2;
+      ctx.fillStyle = isDark ? '#FBBF24' : '#B45309';
+      ctx.font = '700 11px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(fmtVal2(tickVal2), plotR + 10, yPos + 4);
+    }
   });
   ctx.textAlign = 'left';
 
   // Large centered Gapminder-style subtle year watermark
   ctx.save();
   ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.085)' : 'rgba(15, 23, 42, 0.06)';
-  ctx.font = '800 148px "Montserrat", sans-serif';
+  ctx.font = '800 156px "Montserrat", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(activeYear, plotL + plotW / 2, plotT + plotH / 2);
@@ -2806,12 +3437,6 @@ export function downloadMultiRegionCanvasPng(params: {
   });
   ctx.textAlign = 'left';
 
-  // Draw curves (non-primary first, primary Kapuas Hulu last on top!)
-  const orderedSeries = [
-    ...series.filter((s) => !s.isPrimary),
-    ...series.filter((s) => s.isPrimary),
-  ];
-
   interface EndLabelItem {
     y: number;
     targetY: number;
@@ -2819,15 +3444,94 @@ export function downloadMultiRegionCanvasPng(params: {
     label: string;
     hex: string;
     isPrimary: boolean;
+    lineStyle: TrajectoryLineStyle;
+    isSecondaryMetric: boolean;
   }
   const endLabels: EndLabelItem[] = [];
+
+  // Draw Indikator 2 curves first (behind primary accent fill) if Dual Mode
+  if (isDual && secondaryMetric) {
+    const ordered2 = [
+      ...secondaryMetric.series.filter((s) => !s.isPrimary),
+      ...secondaryMetric.series.filter((s) => s.isPrimary),
+    ];
+    ordered2.forEach((s) => {
+      const pts: { x: number; y: number; val: number; idx: number }[] = [];
+      for (let i = 0; i <= clampedIdx; i++) {
+        const v = s.values[i];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          pts.push({ x: getX(i), y: getY2(v), val: v, idx: i });
+        }
+      }
+      if (pts.length === 0) return;
+
+      if (pts.length > 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[i];
+          const p1 = pts[i + 1];
+          const dx = p1.x - p0.x;
+          ctx.bezierCurveTo(
+            p0.x + dx / 3,
+            p0.y,
+            p0.x + (2 * dx) / 3,
+            p1.y,
+            p1.x,
+            p1.y
+          );
+        }
+        ctx.strokeStyle = s.hex;
+        ctx.lineWidth = s.isPrimary ? 3.4 : 2.3;
+        ctx.setLineDash(getCanvasLineDash(secondaryMetric.lineStyle));
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.88;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Diamond markers for Indikator 2
+      pts.forEach((pt, pIdx) => {
+        const isLast = pIdx === pts.length - 1;
+        const size = isLast ? (s.isPrimary ? 5.2 : 4.2) : 3;
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = isLast ? s.hex : pal.cardBg;
+        ctx.fillRect(-size, -size, size * 2, size * 2);
+        ctx.strokeStyle = isLast ? pal.cardBg : s.hex;
+        ctx.lineWidth = isLast ? 2 : 1.6;
+        ctx.strokeRect(-size, -size, size * 2, size * 2);
+        ctx.restore();
+      });
+
+      const lastPt = pts[pts.length - 1];
+      endLabels.push({
+        y: lastPt.y,
+        targetY: lastPt.y,
+        x: lastPt.x,
+        label: `${s.shortName} · ${fmtVal2(lastPt.val)} ${secondaryMetric.unit}`,
+        hex: s.hex,
+        isPrimary: Boolean(s.isPrimary),
+        lineStyle: secondaryMetric.lineStyle,
+        isSecondaryMetric: true,
+      });
+    });
+  }
+
+  // Draw Indikator 1 curves (non-primary first, primary Kapuas Hulu last on top)
+  const orderedSeries = [
+    ...series.filter((s) => !s.isPrimary),
+    ...series.filter((s) => s.isPrimary),
+  ];
 
   orderedSeries.forEach((s) => {
     const pts: { x: number; y: number; val: number; idx: number }[] = [];
     for (let i = 0; i <= clampedIdx; i++) {
       const v = s.values[i];
       if (typeof v === 'number' && Number.isFinite(v)) {
-        pts.push({ x: getX(i), y: getY(v), val: v, idx: i });
+        pts.push({ x: getX(i), y: getY1(v), val: v, idx: i });
       }
     }
     if (pts.length === 0) return;
@@ -2854,7 +3558,7 @@ export function downloadMultiRegionCanvasPng(params: {
       ctx.lineTo(pts[0].x, plotB);
       ctx.closePath();
       const grad = ctx.createLinearGradient(0, plotT, 0, plotB);
-      grad.addColorStop(0, isDark ? 'rgba(56, 189, 248, 0.24)' : 'rgba(2, 132, 199, 0.18)');
+      grad.addColorStop(0, isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.16)');
       grad.addColorStop(1, 'rgba(2, 132, 199, 0.01)');
       ctx.fillStyle = grad;
       ctx.fill();
@@ -2881,15 +3585,19 @@ export function downloadMultiRegionCanvasPng(params: {
       }
       ctx.strokeStyle = s.hex;
       ctx.lineWidth = s.isPrimary ? 4.2 : 2.8;
-      if (s.code === '0000') {
-        ctx.setLineDash([7, 4]);
-      }
+      const dash1 =
+        lineStyle1 !== 'solid'
+          ? getCanvasLineDash(lineStyle1)
+          : !isDual && s.code === '0000'
+          ? [7, 4]
+          : [];
+      if (dash1.length > 0) ctx.setLineDash(dash1);
       ctx.lineCap = 'round';
       ctx.stroke();
       ctx.restore();
     }
 
-    // Data point dots
+    // Data point circles
     pts.forEach((pt, pIdx) => {
       const isLast = pIdx === pts.length - 1;
       ctx.beginPath();
@@ -2906,21 +3614,25 @@ export function downloadMultiRegionCanvasPng(params: {
       y: lastPt.y,
       targetY: lastPt.y,
       x: lastPt.x,
-      label: `${s.shortName} ${fmtVal(lastPt.val)}`,
+      label: isDual
+        ? `${s.shortName} · ${fmtVal1(lastPt.val)} ${unit}`
+        : `${s.shortName} · ${fmtVal1(lastPt.val)}`,
       hex: s.hex,
       isPrimary: Boolean(s.isPrimary),
+      lineStyle: lineStyle1,
+      isSecondaryMetric: false,
     });
   });
 
   // De-overlap right-hand end labels neatly
   endLabels.sort((a, b) => a.targetY - b.targetY);
-  const minLabelGap = 20;
+  const minLabelGap = endLabels.length > 12 ? 17 : 20;
   for (let i = 1; i < endLabels.length; i++) {
     if (endLabels[i].y - endLabels[i - 1].y < minLabelGap) {
       endLabels[i].y = endLabels[i - 1].y + minLabelGap;
     }
   }
-  const maxAllowedY = plotB - 6;
+  const maxAllowedY = plotB - 4;
   for (let i = endLabels.length - 1; i >= 0; i--) {
     if (endLabels[i].y > maxAllowedY) {
       endLabels[i].y = maxAllowedY;
@@ -2930,35 +3642,46 @@ export function downloadMultiRegionCanvasPng(params: {
     }
   }
 
+  const labelStartX = plotR + rightAxisWidth + 14;
   endLabels.forEach((lbl) => {
-    const pillX = plotR + 14;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(lbl.x + 7, lbl.targetY);
-    ctx.lineTo(pillX - 4, lbl.y);
+    ctx.lineTo(labelStartX - 6, lbl.y);
     ctx.strokeStyle = lbl.hex;
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 1.2;
+    ctx.globalAlpha = 0.32;
+    ctx.lineWidth = 1.1;
+    if (lbl.isSecondaryMetric) ctx.setLineDash([3, 3]);
     ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = lbl.hex;
-    ctx.font = `${lbl.isPrimary ? '800' : '700'} 11.5px "Montserrat", sans-serif`;
-    ctx.fillText(lbl.label, pillX, lbl.y + 4);
-  });
+    let textX = labelStartX;
+    if (isDual) {
+      // Mini line-style swatch matching indicator 1 vs 2
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash(
+        lbl.lineStyle === 'dashed'
+          ? [5, 3]
+          : lbl.lineStyle === 'dotted'
+          ? [2, 2.5]
+          : lbl.lineStyle === 'dashdot'
+          ? [5, 2, 1.5, 2]
+          : []
+      );
+      ctx.moveTo(labelStartX, lbl.y);
+      ctx.lineTo(labelStartX + 18, lbl.y);
+      ctx.strokeStyle = lbl.hex;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.restore();
+      textX = labelStartX + 24;
+    }
 
-  // Watermark year badge top-right inside chart box
-  drawRoundedRect(ctx, chartBoxX + chartBoxW - 144, chartBoxY + 14, 128, 34, 10);
-  ctx.fillStyle = pal.accentSoftBg;
-  ctx.fill();
-  ctx.strokeStyle = pal.accentSoftBorder;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-  ctx.fillStyle = pal.accentText;
-  ctx.font = '800 13px "Montserrat", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(`TAHUN ${activeYear}`, chartBoxX + chartBoxW - 80, chartBoxY + 35);
-  ctx.textAlign = 'left';
+    ctx.fillStyle = lbl.hex;
+    ctx.font = `${lbl.isPrimary ? '800' : '700'} ${isDual ? '11' : '11.5'}px "Montserrat", sans-serif`;
+    ctx.fillText(lbl.label, textX, lbl.y + 4);
+  });
 
   curY += chartBoxH + 26;
 
@@ -3007,13 +3730,13 @@ export function downloadMultiRegionCanvasPng(params: {
       );
 
       ctx.fillStyle = row.isPrimary ? pal.accentText : pal.inkPrimary;
-      ctx.font = '800 18px "Montserrat", sans-serif';
-      const valStr = `${fmtVal(row.valAtActive as number)} ${unit}`;
-      ctx.fillText(valStr, rx + 22, ry + 68);
+      ctx.font = '800 17px "Montserrat", sans-serif';
+      const valStr = `${fmtVal1(row.valAtActive as number)} ${unit}`;
+      ctx.fillText(valStr, rx + 22, ry + 67);
 
       if (row.delta !== null) {
         const sign = row.delta > 0 ? '+' : '';
-        const dText = `${sign}${fmtVal(row.delta)}`;
+        const dText = `${sign}${fmtVal1(row.delta)}`;
         const connotation = evaluateChangeConnotation(
           row.delta,
           directionSemantics
@@ -3025,8 +3748,21 @@ export function downloadMultiRegionCanvasPng(params: {
           : pal.inkMuted;
         ctx.font = '700 11px "Montserrat", sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText(dText, rx + colW - 14, ry + 67);
+        ctx.fillText(dText, rx + colW - 14, ry + 66);
         ctx.textAlign = 'left';
+      }
+
+      if (isDual && secondaryMetric && row.secValAtActive !== null) {
+        ctx.fillStyle = isDark ? '#FBBF24' : '#B45309';
+        ctx.font = '700 11.5px "Montserrat", sans-serif';
+        const secLabel = `${secondaryMetric.title.slice(0, 18)}: ${fmtVal2(
+          row.secValAtActive
+        )} ${secondaryMetric.unit}`;
+        ctx.fillText(
+          splitWrappedLines(ctx, secLabel, colW - 34, 1)[0] || secLabel,
+          rx + 22,
+          ry + 89
+        );
       }
     });
 
@@ -3059,9 +3795,10 @@ export function downloadMultiRegionCanvasPng(params: {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 42);
+    .slice(0, 38);
+  const dualSuffix = isDual ? '_DualIndikator' : '';
   const link = document.createElement('a');
-  link.download = `Blindspot_KanvasWilayah_${safeSlug}_${activeYear}_${
+  link.download = `Blindspot_AnimasiTren_${safeSlug}${dualSuffix}_${activeYear}_${
     isDark ? 'Dark' : 'Light'
   }${ai ? '_AI' : ''}_HD.png`;
   link.href = canvas.toDataURL('image/png', 1.0);

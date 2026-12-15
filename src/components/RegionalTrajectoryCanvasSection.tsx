@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -7,13 +7,17 @@ import {
   FastForward,
   Info,
   Layers,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Square,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   INITIAL_REGIONS,
@@ -28,6 +32,7 @@ import {
 import {
   downloadMultiRegionCanvasPng,
   MultiRegionCanvasExportSeries,
+  TrajectoryLineStyle,
 } from '../utils/exportUtils';
 import { AiChartAnalyzerPanel } from './AiChartAnalyzerPanel';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
@@ -61,7 +66,63 @@ interface PlotPoint {
   idx: number;
 }
 
+interface CanvasSeriesItem {
+  code: string;
+  shortName: string;
+  fullName: string;
+  level: string;
+  hex: string;
+  isPrimary: boolean;
+  values: (number | null)[];
+  pts: PlotPoint[];
+  fullPath: string;
+  areaPath: string;
+  head: { x: number; y: number } | null;
+  discreteVal: number | null;
+  discreteYear: string;
+}
+
+interface RightEdgeLabelItem {
+  key: string;
+  code: string;
+  indicatorIndex: 1 | 2;
+  rawY: number;
+  y: number;
+  hex: string;
+  shortName: string;
+  valStr: string;
+  unit: string;
+  isPrimary: boolean;
+  headX: number;
+  lineStyle: TrajectoryLineStyle;
+}
+
 const CANVAS_SELECTED_REGIONS_KEY = 'blindspot_canvas_regions_v1';
+
+const LINE_STYLE_OPTIONS: {
+  value: TrajectoryLineStyle;
+  label: string;
+  dashArray?: string;
+}[] = [
+  { value: 'solid', label: 'Solid', dashArray: undefined },
+  { value: 'dashed', label: 'Putus-putus', dashArray: '8 5' },
+  { value: 'dotted', label: 'Titik-titik', dashArray: '2.5 4.5' },
+  { value: 'dashdot', label: 'Garis-Titik', dashArray: '9 4 2.5 4' },
+];
+
+function getSvgDashArray(style: TrajectoryLineStyle): string | undefined {
+  switch (style) {
+    case 'dashed':
+      return '8 5';
+    case 'dotted':
+      return '2.5 4.5';
+    case 'dashdot':
+      return '9 4 2.5 4';
+    case 'solid':
+    default:
+      return undefined;
+  }
+}
 
 const REGION_PRESETS: {
   id: string;
@@ -114,6 +175,34 @@ function buildSmoothCubicPath(pts: { x: number; y: number }[]): string {
   return d;
 }
 
+function resolveDiscreteAtIdx(
+  values: (number | null)[],
+  years: string[],
+  targetIdx: number
+): { val: number; yearUsed: string; usedIdx: number } | null {
+  if (years.length === 0) return null;
+  const clamped = Math.min(years.length - 1, Math.max(0, targetIdx));
+  const direct = values[clamped];
+  if (typeof direct === 'number' && Number.isFinite(direct)) {
+    return { val: direct, yearUsed: years[clamped], usedIdx: clamped };
+  }
+  for (let i = clamped - 1; i >= 0; i--) {
+    const prev = values[i];
+    if (typeof prev === 'number' && Number.isFinite(prev)) {
+      return { val: prev, yearUsed: years[i], usedIdx: i };
+    }
+  }
+  return null;
+}
+
+function formatMetricNum(v: number, decimals: number): string {
+  return v.toFixed(decimals).replace('.', ',');
+}
+
+function diamondPoints(cx: number, cy: number, r: number): string {
+  return `${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy.toFixed(1)}`;
+}
+
 export const RegionalTrajectoryCanvasSection: React.FC<
   RegionalTrajectoryCanvasSectionProps
 > = ({
@@ -128,7 +217,6 @@ export const RegionalTrajectoryCanvasSection: React.FC<
   const unifiedMetrics: UnifiedCanvasMetric[] = useMemo(() => {
     const map = new Map<string, UnifiedCanvasMetric>();
 
-    // Seed from multi-region benchmark metrics
     benchmarkMetrics.forEach((metric) => {
       let resolvedLatestYear = metric.latestYear || '2025';
       const yearlyByRegion: Record<string, Record<string, number>> = {};
@@ -170,7 +258,6 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       });
     });
 
-    // Merge live indicators (Kapuas Hulu 6108, Prov 6100, Nasional 0000, and any Admin-created indicators)
     indicators.forEach((ind) => {
       if (!ind.is_show) return;
       const statId = ind.statistic_id || ind.id;
@@ -212,7 +299,6 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       }
     });
 
-    // Finalize availableYears per metric
     const list: UnifiedCanvasMetric[] = [];
     map.forEach((entry) => {
       const yearSet = new Set<string>();
@@ -230,10 +316,13 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     return list;
   }, [benchmarkMetrics, indicators]);
 
-  // Selected indicator
+  // Indicator 1 (primary) & optional Indicator 2 (max 2 indicators)
   const [selectedStatId, setSelectedStatId] = useState<string>(
     () => unifiedMetrics[0]?.statistic_id || 'stat_ekon_pdrb_growth'
   );
+  const [selectedStatId2, setSelectedStatId2] = useState<string | null>(null);
+  const [lineStyle1, setLineStyle1] = useState<TrajectoryLineStyle>('solid');
+  const [lineStyle2, setLineStyle2] = useState<TrajectoryLineStyle>('dashed');
 
   const activeMetric = useMemo(
     () =>
@@ -242,7 +331,17 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     [unifiedMetrics, selectedStatId]
   );
 
-  // Selected regions (persisted in localStorage; default Kapuas Hulu vs Kalbar vs Nasional vs Sintang)
+  const activeMetric2 = useMemo(() => {
+    if (!selectedStatId2 || !activeMetric) return null;
+    if (selectedStatId2 === activeMetric.statistic_id) return null;
+    return (
+      unifiedMetrics.find((m) => m.statistic_id === selectedStatId2) || null
+    );
+  }, [unifiedMetrics, selectedStatId2, activeMetric]);
+
+  const isDualMode = Boolean(activeMetric2);
+
+  // Selected regions (persisted in localStorage)
   const [selectedRegionCodes, setSelectedRegionCodes] = useState<string[]>(
     () => {
       try {
@@ -270,16 +369,25 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     }
   };
 
-  // Regions that actually have data for the active indicator
+  // Regions that have data for activeMetric (or activeMetric2)
   const availableRegionsForMetric = useMemo(() => {
     if (!activeMetric) return [];
-    const codesWithData = Object.keys(activeMetric.yearlyByRegion).filter(
-      (code) => Object.keys(activeMetric.yearlyByRegion[code] || {}).length > 0
-    );
-    return INITIAL_REGIONS.filter((r) => codesWithData.includes(r.code));
-  }, [activeMetric]);
+    const codeSet = new Set<string>();
+    Object.keys(activeMetric.yearlyByRegion).forEach((code) => {
+      if (Object.keys(activeMetric.yearlyByRegion[code] || {}).length > 0) {
+        codeSet.add(code);
+      }
+    });
+    if (activeMetric2) {
+      Object.keys(activeMetric2.yearlyByRegion).forEach((code) => {
+        if (Object.keys(activeMetric2.yearlyByRegion[code] || {}).length > 0) {
+          codeSet.add(code);
+        }
+      });
+    }
+    return INITIAL_REGIONS.filter((r) => codeSet.has(r.code));
+  }, [activeMetric, activeMetric2]);
 
-  // Effective chosen codes intersected with regions that have data for activeMetric
   const effectiveRegionCodes = useMemo(() => {
     const availSet = new Set(availableRegionsForMetric.map((r) => r.code));
     const filtered = selectedRegionCodes.filter((c) => availSet.has(c));
@@ -287,7 +395,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     return availableRegionsForMetric.slice(0, 3).map((r) => r.code);
   }, [selectedRegionCodes, availableRegionsForMetric]);
 
-  // Timeline years spanned by the chosen regions
+  // Timeline years spanned by chosen regions across Indicator 1 (and Indicator 2 if active)
   const timelineYears = useMemo(() => {
     if (!activeMetric) return [];
     const yrSet = new Set<string>();
@@ -295,34 +403,52 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       Object.keys(activeMetric.yearlyByRegion[code] || {}).forEach((yr) =>
         yrSet.add(yr)
       );
+      if (activeMetric2) {
+        Object.keys(activeMetric2.yearlyByRegion[code] || {}).forEach((yr) =>
+          yrSet.add(yr)
+        );
+      }
     });
     const sorted = Array.from(yrSet).sort((a, b) => a.localeCompare(b));
     return sorted.length > 0 ? sorted : activeMetric.availableYears;
-  }, [activeMetric, effectiveRegionCodes]);
+  }, [activeMetric, activeMetric2, effectiveRegionCodes]);
 
-  // Smooth continuous animation progress: 0 .. (timelineYears.length - 1)
+  // Playback state — Default speed is 0.1x; Pause smoothly auto-locates to next integer year!
   const maxStep = Math.max(0, timelineYears.length - 1);
   const [animProgress, setAnimProgress] = useState<number>(maxStep);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<0.1 | 0.25 | 0.5 | 1 | 2>(1);
+  const [pauseTargetIdx, setPauseTargetIdx] = useState<number | null>(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState<0.1 | 0.25 | 0.5 | 1 | 2>(
+    0.1
+  );
   const [hoveredYearIdx, setHoveredYearIdx] = useState<number | null>(null);
   const [showRegionDrawer, setShowRegionDrawer] = useState<boolean>(true);
   const [canvasAiAnalysis, setCanvasAiAnalysis] =
     useState<AiChartAnalysisResult | null>(null);
   const [includeAiInPng, setIncludeAiInPng] = useState<boolean>(false);
 
+  // Fullscreen state (native Fullscreen API + full-viewport fallback for iframes)
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
+  const [isFallbackFullscreen, setIsFallbackFullscreen] =
+    useState<boolean>(false);
+  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
+
   const rafRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
+  const pauseTargetRef = useRef<number | null>(null);
+  pauseTargetRef.current = pauseTargetIdx;
 
-  // Clamp or jump to latest year whenever metric/timeline length changes
+  // Reset to latest year when indicators or timeline length change
   useEffect(() => {
     setIsPlaying(false);
+    setPauseTargetIdx(null);
     setAnimProgress(maxStep);
     setHoveredYearIdx(null);
     setCanvasAiAnalysis(null);
-  }, [selectedStatId, maxStep]);
+  }, [selectedStatId, selectedStatId2, maxStep]);
 
-  // Smooth 60fps requestAnimationFrame playback loop
+  // Smooth 60fps requestAnimationFrame loop with auto-locate settle on Pause
   useEffect(() => {
     if (!isPlaying || maxStep <= 0) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -330,8 +456,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       return;
     }
 
-    // Duration per year transition in ms (base 1.2s per year at 1x speed)
-    const stepsPerSecond = 0.85 * playbackSpeed;
+    const baseStepsPerSecond = 0.85 * playbackSpeed;
 
     const tick = (now: number) => {
       if (lastFrameTimeRef.current === null) {
@@ -340,14 +465,32 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       const dtSec = Math.min(0.1, (now - lastFrameTimeRef.current) / 1000);
       lastFrameTimeRef.current = now;
 
+      const settleTarget = pauseTargetRef.current;
+      // When settling to a paused integer checkpoint, glide smoothly at a crisp pace so user doesn't wait long at 0.1x
+      const effectiveSpeed =
+        settleTarget !== null
+          ? Math.max(baseStepsPerSecond, 1.35)
+          : baseStepsPerSecond;
+
+      let shouldStop = false;
       setAnimProgress((prev) => {
-        const next = prev + dtSec * stepsPerSecond;
+        const next = prev + dtSec * effectiveSpeed;
+        if (settleTarget !== null && next >= settleTarget) {
+          shouldStop = true;
+          return settleTarget;
+        }
         if (next >= maxStep) {
-          setIsPlaying(false);
+          shouldStop = true;
           return maxStep;
         }
         return next;
       });
+
+      if (shouldStop) {
+        setIsPlaying(false);
+        setPauseTargetIdx(null);
+        return;
+      }
 
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -359,22 +502,131 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     };
   }, [isPlaying, maxStep, playbackSpeed]);
 
-  const handleTogglePlay = () => {
+  const handleTogglePlay = useCallback(() => {
     if (maxStep <= 0) return;
     if (isPlaying) {
-      setIsPlaying(false);
+      // If user clicks Jeda a second time while already settling, snap immediately to checkpoint
+      if (pauseTargetRef.current !== null) {
+        const snapIdx = pauseTargetRef.current;
+        setIsPlaying(false);
+        setPauseTargetIdx(null);
+        setAnimProgress(snapIdx);
+        return;
+      }
+      const nearestInt = Math.round(animProgress);
+      if (Math.abs(animProgress - nearestInt) <= 0.025) {
+        setIsPlaying(false);
+        setPauseTargetIdx(null);
+        setAnimProgress(nearestInt);
+        return;
+      }
+      // Smoothly continue and auto-locate onto the next official integer year
+      const nextCheckpoint = Math.min(maxStep, Math.ceil(animProgress));
+      setPauseTargetIdx(nextCheckpoint);
       return;
     }
+
+    setPauseTargetIdx(null);
+    setHoveredYearIdx(null);
     if (animProgress >= maxStep - 0.01) {
       setAnimProgress(0);
     }
     setIsPlaying(true);
-  };
+  }, [animProgress, isPlaying, maxStep]);
 
   const handleReplay = () => {
     if (maxStep <= 0) return;
+    setPauseTargetIdx(null);
+    setHoveredYearIdx(null);
     setAnimProgress(0);
     setIsPlaying(true);
+  };
+
+  const handleJumpToYear = (idx: number) => {
+    const clamped = Math.min(maxStep, Math.max(0, idx));
+    setIsPlaying(false);
+    setPauseTargetIdx(null);
+    setHoveredYearIdx(null);
+    setAnimProgress(clamped);
+  };
+
+  // Fullscreen listeners & Esc / Space shortcuts
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = document.fullscreenElement === canvasStageRef.current;
+      setIsNativeFullscreen(active);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'Escape' && isFallbackFullscreen) {
+        setIsFallbackFullscreen(false);
+      } else if (e.key === ' ' && tag !== 'BUTTON') {
+        e.preventDefault();
+        handleTogglePlay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen, isFallbackFullscreen, handleTogglePlay]);
+
+  const handleToggleFullscreen = async () => {
+    if (isFullscreen) {
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen();
+        } catch {
+          // ignore
+        }
+      }
+      setIsNativeFullscreen(false);
+      setIsFallbackFullscreen(false);
+      return;
+    }
+
+    const el = canvasStageRef.current;
+    if (el && typeof el.requestFullscreen === 'function') {
+      try {
+        await el.requestFullscreen();
+        setIsNativeFullscreen(true);
+        return;
+      } catch {
+        // Fallback for sandboxed iframes where Fullscreen API is blocked
+      }
+    }
+    setIsFallbackFullscreen(true);
+  };
+
+  const handleAddSecondIndicator = () => {
+    if (!activeMetric) return;
+    const candidates = unifiedMetrics.filter(
+      (m) => m.statistic_id !== activeMetric.statistic_id
+    );
+    if (candidates.length === 0) {
+      onShowToast?.('Belum ada indikator kedua lain yang tersedia.');
+      return;
+    }
+    // Smart default: if Indicator 1 is Poverty (P0), pair with Garis Kemiskinan if available
+    const isPoverty1 =
+      activeMetric.title.toLowerCase().includes('miskin') ||
+      activeMetric.statistic_id.toLowerCase().includes('miskin');
+    const preferred =
+      (isPoverty1
+        ? candidates.find(
+            (m) =>
+              m.title.toLowerCase().includes('garis kemiskinan') ||
+              m.statistic_id.toLowerCase().includes('garis')
+          )
+        : null) || candidates[0];
+
+    setSelectedStatId2(preferred.statistic_id);
+    onShowToast?.(`Indikator ke-2 ditambahkan: ${preferred.title}`);
   };
 
   const handleToggleRegion = (code: string) => {
@@ -389,12 +641,14 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     }
   };
 
-  const activeYearIdx = Math.min(
+  // STRICT DISCRETE STEP-FLOOR YEAR INDEX:
+  // Holds the official year `Math.floor(animProgress)` until the moving dot reaches the next integer year!
+  const discreteYearIdx = Math.min(
     maxStep,
-    Math.max(0, Math.round(animProgress))
+    Math.max(0, Math.floor(animProgress + 1e-6))
   );
   const inspectedYearIdx =
-    hoveredYearIdx !== null ? hoveredYearIdx : activeYearIdx;
+    hoveredYearIdx !== null ? hoveredYearIdx : discreteYearIdx;
   const activeYearLabel = timelineYears[inspectedYearIdx] || '';
 
   const indicatorDropdownOptions: DropdownOption[] = useMemo(
@@ -412,14 +666,33 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     [unifiedMetrics]
   );
 
-  // Build series geometry for interactive SVG canvas (extra-wide 290px right lane prevents any label clipping)
-  const svgW = 1080;
-  const svgH = 424;
-  const padL = 66;
-  const padR = 290;
-  const padT = 36;
-  const padB = 46;
+  const indicator2DropdownOptions: DropdownOption[] = useMemo(
+    () =>
+      unifiedMetrics
+        .filter((m) => m.statistic_id !== activeMetric?.statistic_id)
+        .map((m) => {
+          const regCount = Object.keys(m.yearlyByRegion).length;
+          return {
+            value: m.statistic_id,
+            label: m.title,
+            sublabel: `${regCount} wilayah · ${m.availableYears[0] || ''}–${
+              m.availableYears[m.availableYears.length - 1] || ''
+            } (${m.unit})`,
+          };
+        }),
+    [unifiedMetrics, activeMetric?.statistic_id]
+  );
+
+  // SVG layout geometry (dynamically expands for Dual Y-Axis when Indikator 2 is enabled)
+  const svgW = isDualMode ? 1180 : 1080;
+  const svgH = isDualMode ? 448 : 424;
+  const padL = isDualMode ? 72 : 66;
+  const rightAxisW = isDualMode ? 78 : 0;
+  const padR = isDualMode ? rightAxisW + 312 : 290;
+  const padT = isDualMode ? 42 : 36;
+  const padB = 48;
   const plotW = svgW - padL - padR;
+  const plotR = padL + plotW;
   const plotH = svgH - padT - padB;
 
   const seriesData = useMemo(() => {
@@ -446,15 +719,39 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     });
   }, [activeMetric, effectiveRegionCodes, timelineYears]);
 
-  // Global Y scale across ALL timelineYears of selected series (keeps canvas rock-solid during animation!)
-  const { minY, maxY, spanY } = useMemo(() => {
+  const seriesData2 = useMemo(() => {
+    if (!activeMetric2) return [];
+    return effectiveRegionCodes.map((code) => {
+      const regInfo = INITIAL_REGIONS.find((r) => r.code === code);
+      const pal = REGION_COLOR_PALETTE[code] || {
+        hex: '#64748B',
+        shortName: regInfo?.name || code,
+      };
+      const yearMap = activeMetric2.yearlyByRegion[code] || {};
+      const values = timelineYears.map((yr) =>
+        yearMap[yr] !== undefined ? yearMap[yr] : null
+      );
+      return {
+        code,
+        shortName: pal.shortName,
+        fullName: regInfo?.name || pal.shortName,
+        level: regInfo?.level || 'Kabupaten',
+        hex: pal.hex,
+        isPrimary: code === '6108',
+        values,
+      };
+    });
+  }, [activeMetric2, effectiveRegionCodes, timelineYears]);
+
+  // Global Y1 scale locked across all timelineYears
+  const { minY, spanY } = useMemo(() => {
     const vals: number[] = [];
     seriesData.forEach((s) => {
       s.values.forEach((v) => {
         if (typeof v === 'number' && Number.isFinite(v)) vals.push(v);
       });
     });
-    if (vals.length === 0) return { minY: 0, maxY: 10, spanY: 10 };
+    if (vals.length === 0) return { minY: 0, spanY: 10 };
     const lo = Math.min(...vals);
     const hi = Math.max(...vals);
     const sp = hi - lo || 1;
@@ -462,16 +759,37 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     const paddedMax = hi + sp * 0.16;
     return {
       minY: paddedMin,
-      maxY: paddedMax,
       spanY: paddedMax - paddedMin || 1,
     };
   }, [seriesData]);
+
+  // Global Y2 scale (Right Y-Axis) locked across all timelineYears
+  const { minY2, spanY2 } = useMemo(() => {
+    const vals: number[] = [];
+    seriesData2.forEach((s) => {
+      s.values.forEach((v) => {
+        if (typeof v === 'number' && Number.isFinite(v)) vals.push(v);
+      });
+    });
+    if (vals.length === 0) return { minY2: 0, spanY2: 10 };
+    const lo = Math.min(...vals);
+    const hi = Math.max(...vals);
+    const sp = hi - lo || 1;
+    const paddedMin = lo - sp * 0.14;
+    const paddedMax = hi + sp * 0.16;
+    return {
+      minY2: paddedMin,
+      spanY2: paddedMax - paddedMin || 1,
+    };
+  }, [seriesData2]);
 
   const getX = (idx: number) =>
     timelineYears.length > 1
       ? padL + (idx / (timelineYears.length - 1)) * plotW
       : padL + plotW / 2;
-  const getY = (val: number) => padT + plotH - ((val - minY) / spanY) * plotH;
+  const getY1 = (val: number) => padT + plotH - ((val - minY) / spanY) * plotH;
+  const getY2 = (val: number) =>
+    padT + plotH - ((val - minY2) / spanY2) * plotH;
 
   // Clip X coordinate driven by smooth continuous animProgress
   const animatedClipX =
@@ -479,20 +797,24 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       ? padL + (animProgress / (timelineYears.length - 1)) * plotW
       : padL + plotW;
 
-  // Compute interpolated moving head positions + curves for each series
-  const renderedSeries = useMemo(() => {
+  // Helper to build curves + smooth head coordinates + DISCRETE official values
+  const buildSeriesGeometry = (
+    rawList: typeof seriesData,
+    yMapper: (v: number) => number,
+    allowArea: boolean
+  ): CanvasSeriesItem[] => {
     const ordered = [
-      ...seriesData.filter((s) => !s.isPrimary),
-      ...seriesData.filter((s) => s.isPrimary),
+      ...rawList.filter((s) => !s.isPrimary),
+      ...rawList.filter((s) => s.isPrimary),
     ];
 
-    const items = ordered.map((s) => {
+    return ordered.map((s) => {
       const pts: PlotPoint[] = [];
       s.values.forEach((v, idx) => {
         if (typeof v === 'number' && Number.isFinite(v)) {
           pts.push({
             x: getX(idx),
-            y: getY(v),
+            y: yMapper(v),
             val: v,
             year: timelineYears[idx],
             idx,
@@ -502,7 +824,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
       const fullPath = buildSmoothCubicPath(pts);
       const areaPath =
-        s.isPrimary && pts.length > 1
+        allowArea && s.isPrimary && pts.length > 1
           ? `${fullPath} L ${pts[pts.length - 1].x.toFixed(1)} ${(
               padT + plotH
             ).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(padT + plotH).toFixed(
@@ -510,41 +832,41 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             )} Z`
           : '';
 
-      // Compute live interpolated head point at current `animProgress`
-      let head: { x: number; y: number; val: number } | null = null;
-      if (pts.length > 0) {
-        const firstIdx = pts[0].idx;
-        if (animProgress >= firstIdx) {
-          // Find segment spanning animProgress
-          let segIdx = -1;
-          for (let i = 0; i < pts.length - 1; i++) {
-            if (animProgress >= pts[i].idx && animProgress <= pts[i + 1].idx) {
-              segIdx = i;
-              break;
-            }
+      // Smooth visual head position along the exact cubic Bezier curve
+      let head: { x: number; y: number } | null = null;
+      if (pts.length > 0 && animProgress >= pts[0].idx) {
+        let segIdx = -1;
+        for (let i = 0; i < pts.length - 1; i++) {
+          if (animProgress >= pts[i].idx && animProgress <= pts[i + 1].idx) {
+            segIdx = i;
+            break;
           }
-          if (segIdx >= 0) {
-            const p0 = pts[segIdx];
-            const p1 = pts[segIdx + 1];
-            const t =
-              p1.idx > p0.idx ? (animProgress - p0.idx) / (p1.idx - p0.idx) : 1;
-            // Exact cubic Bezier vertical evaluation matching buildSmoothCubicPath (3t^2 - 2t^3)
-            const smoothT = t * t * (3 - 2 * t);
-            head = {
-              x: p0.x + (p1.x - p0.x) * t,
-              y: p0.y + (p1.y - p0.y) * smoothT,
-              val: p0.val + (p1.val - p0.val) * smoothT,
-            };
-          } else {
-            // Find last point <= animProgress
-            const reached = pts.filter((p) => p.idx <= animProgress + 0.001);
-            const last = reached[reached.length - 1];
-            if (last) {
-              head = { x: last.x, y: last.y, val: last.val };
-            }
+        }
+        if (segIdx >= 0) {
+          const p0 = pts[segIdx];
+          const p1 = pts[segIdx + 1];
+          const t =
+            p1.idx > p0.idx ? (animProgress - p0.idx) / (p1.idx - p0.idx) : 1;
+          const smoothT = t * t * (3 - 2 * t);
+          head = {
+            x: p0.x + (p1.x - p0.x) * t,
+            y: p0.y + (p1.y - p0.y) * smoothT,
+          };
+        } else {
+          const reached = pts.filter((p) => p.idx <= animProgress + 0.001);
+          const last = reached[reached.length - 1];
+          if (last) {
+            head = { x: last.x, y: last.y };
           }
         }
       }
+
+      // STRICT DISCRETE OFFICIAL VALUE (holds previous year until new integer year is reached)
+      const discrete = resolveDiscreteAtIdx(
+        s.values,
+        timelineYears,
+        inspectedYearIdx
+      );
 
       return {
         ...s,
@@ -552,62 +874,116 @@ export const RegionalTrajectoryCanvasSection: React.FC<
         fullPath,
         areaPath,
         head,
+        discreteVal: discrete ? discrete.val : null,
+        discreteYear: discrete ? discrete.yearUsed : '',
       };
     });
+  };
 
-    // De-overlap right-edge moving labels cleanly
-    const labels = items
-      .filter((it) => it.head !== null)
-      .map((it) => ({
-        code: it.code,
-        rawY: it.head!.y,
-        y: it.head!.y,
-        hex: it.hex,
-        shortName: it.shortName,
-        val: it.head!.val,
-        isPrimary: it.isPrimary,
-        headX: it.head!.x,
-      }))
-      .sort((a, b) => a.rawY - b.rawY);
+  // Compute curves, smooth heads, and unified de-overlapped discrete right-edge labels
+  const renderedData = useMemo(() => {
+    const items1 = buildSeriesGeometry(seriesData, getY1, true);
+    const items2 = activeMetric2
+      ? buildSeriesGeometry(seriesData2, getY2, false)
+      : [];
 
-    const minGap = 20;
+    const labels: RightEdgeLabelItem[] = [];
+
+    items1.forEach((it) => {
+      if (it.head && it.discreteVal !== null && activeMetric) {
+        labels.push({
+          key: `ind1-${it.code}`,
+          code: it.code,
+          indicatorIndex: 1,
+          rawY: it.head.y,
+          y: it.head.y,
+          hex: it.hex,
+          shortName: it.shortName,
+          valStr: formatMetricNum(it.discreteVal, activeMetric.decimals),
+          unit: activeMetric.unit,
+          isPrimary: it.isPrimary,
+          headX: it.head.x,
+          lineStyle: lineStyle1,
+        });
+      }
+    });
+
+    if (activeMetric2) {
+      items2.forEach((it) => {
+        if (it.head && it.discreteVal !== null) {
+          labels.push({
+            key: `ind2-${it.code}`,
+            code: it.code,
+            indicatorIndex: 2,
+            rawY: it.head.y,
+            y: it.head.y,
+            hex: it.hex,
+            shortName: it.shortName,
+            valStr: formatMetricNum(it.discreteVal, activeMetric2.decimals),
+            unit: activeMetric2.unit,
+            isPrimary: it.isPrimary,
+            headX: it.head.x,
+            lineStyle: lineStyle2,
+          });
+        }
+      });
+    }
+
+    labels.sort((a, b) => a.rawY - b.rawY);
+
+    const minGap = isDualMode ? 17 : 20;
+    const minTop = padT + 6;
+    const maxBottom = padT + plotH - 4;
+
     for (let i = 1; i < labels.length; i++) {
       if (labels[i].y - labels[i - 1].y < minGap) {
         labels[i].y = labels[i - 1].y + minGap;
       }
     }
-    const maxBottom = padT + plotH - 6;
     for (let i = labels.length - 1; i >= 0; i--) {
       if (labels[i].y > maxBottom) labels[i].y = maxBottom;
       if (i > 0 && labels[i].y - labels[i - 1].y < minGap) {
         labels[i - 1].y = labels[i].y - minGap;
       }
     }
+    for (let i = 0; i < labels.length; i++) {
+      if (labels[i].y < minTop) labels[i].y = minTop;
+    }
 
-    return { items, labels };
-  }, [seriesData, timelineYears, animProgress, minY, spanY]);
+    return { items1, items2, labels };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    seriesData,
+    seriesData2,
+    timelineYears,
+    animProgress,
+    inspectedYearIdx,
+    minY,
+    spanY,
+    minY2,
+    spanY2,
+    activeMetric,
+    activeMetric2,
+    lineStyle1,
+    lineStyle2,
+    isDualMode,
+  ]);
 
-  // Live ranked breakdown at inspectedYearIdx (or hover year)
+  // Live ranked breakdown at inspectedYearIdx (strict discrete values for Indikator 1 + optional Indikator 2)
   const rankedAtInspectedYear = useMemo(() => {
     if (!activeMetric) return [];
+    const map2 = new Map(seriesData2.map((s) => [s.code, s]));
+
     return seriesData
       .map((s) => {
-        let val = s.values[inspectedYearIdx];
-        let yearUsed = timelineYears[inspectedYearIdx] || '';
-        let usedIdx = inspectedYearIdx;
-        if (val === null || val === undefined) {
-          for (let i = inspectedYearIdx - 1; i >= 0; i--) {
-            if (s.values[i] !== null) {
-              val = s.values[i];
-              yearUsed = timelineYears[i];
-              usedIdx = i;
-              break;
-            }
-          }
-        }
+        const res1 = resolveDiscreteAtIdx(
+          s.values,
+          timelineYears,
+          inspectedYearIdx
+        );
         let prevVal: number | null = null;
-        if (val !== null && val !== undefined) {
-          for (let i = usedIdx - 1; i >= 0; i--) {
+        if (res1) {
+          for (let i = res1.usedIdx - 1; i >= 0; i--) {
             if (s.values[i] !== null) {
               prevVal = s.values[i];
               break;
@@ -615,14 +991,38 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           }
         }
         const delta =
-          val !== null && val !== undefined && prevVal !== null
-            ? val - prevVal
-            : null;
+          res1 && prevVal !== null ? res1.val - prevVal : null;
+
+        // Optional Indicator 2 value & delta for the same region
+        let val2: number | null = null;
+        let delta2: number | null = null;
+        if (activeMetric2) {
+          const s2 = map2.get(s.code);
+          if (s2) {
+            const res2 = resolveDiscreteAtIdx(
+              s2.values,
+              timelineYears,
+              inspectedYearIdx
+            );
+            if (res2) {
+              val2 = res2.val;
+              for (let i = res2.usedIdx - 1; i >= 0; i--) {
+                if (s2.values[i] !== null) {
+                  delta2 = res2.val - (s2.values[i] as number);
+                  break;
+                }
+              }
+            }
+          }
+        }
+
         return {
           ...s,
-          val: val ?? null,
-          yearUsed,
+          val: res1 ? res1.val : null,
+          yearUsed: res1 ? res1.yearUsed : '',
           delta,
+          val2,
+          delta2,
         };
       })
       .filter((r) => r.val !== null)
@@ -631,19 +1031,27 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           ? (a.val as number) - (b.val as number)
           : (b.val as number) - (a.val as number)
       );
-  }, [activeMetric, seriesData, inspectedYearIdx, timelineYears]);
+  }, [
+    activeMetric,
+    activeMetric2,
+    seriesData,
+    seriesData2,
+    inspectedYearIdx,
+    timelineYears,
+  ]);
 
-  // AI Analyzer context summary strings (matching AiChartAnalyzerPanelProps)
+  // AI Analyzer context summary strings (includes Indikator 2 when active)
   const aiSummaryStrings = useMemo(() => {
     if (!activeMetric) return { seriesSummary: '', regionsSummary: '' };
-    const seriesSummary = seriesData
+    const part1 = seriesData
       .map((s) => {
         const pts = timelineYears
           .map((yr, idx) =>
             s.values[idx] !== null
-              ? `${yr}: ${(s.values[idx] as number)
-                  .toFixed(activeMetric.decimals)
-                  .replace('.', ',')}`
+              ? `${yr}: ${formatMetricNum(
+                  s.values[idx] as number,
+                  activeMetric.decimals
+                )}`
               : null
           )
           .filter(Boolean)
@@ -652,26 +1060,66 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       })
       .join(' | ');
 
+    let seriesSummary = `[Indikator 1: ${activeMetric.title} (${activeMetric.unit})] ${part1}`;
+
+    if (activeMetric2 && seriesData2.length > 0) {
+      const part2 = seriesData2
+        .map((s) => {
+          const pts = timelineYears
+            .map((yr, idx) =>
+              s.values[idx] !== null
+                ? `${yr}: ${formatMetricNum(
+                    s.values[idx] as number,
+                    activeMetric2.decimals
+                  )}`
+                : null
+            )
+            .filter(Boolean)
+            .join(', ');
+          return `${s.fullName} [${pts}]`;
+        })
+        .join(' | ');
+      seriesSummary += ` || [Indikator 2: ${activeMetric2.title} (${activeMetric2.unit})] ${part2}`;
+    }
+
     const regionsSummary = rankedAtInspectedYear
       .map((r, idx) => {
         const dStr =
           r.delta !== null
-            ? ` (${r.delta > 0 ? '+' : ''}${r.delta
-                .toFixed(activeMetric.decimals)
-                .replace('.', ',')})`
+            ? ` (${r.delta > 0 ? '+' : ''}${formatMetricNum(
+                r.delta,
+                activeMetric.decimals
+              )})`
             : '';
-        return `#${idx + 1} ${r.fullName} [${r.level}]: ${(r.val as number)
-          .toFixed(activeMetric.decimals)
-          .replace('.', ',')} ${activeMetric.unit}${dStr}`;
+        const ind2Part =
+          activeMetric2 && r.val2 !== null
+            ? ` | ${activeMetric2.title}: ${formatMetricNum(
+                r.val2,
+                activeMetric2.decimals
+              )} ${activeMetric2.unit}`
+            : '';
+        return `#${idx + 1} ${r.fullName} [${r.level}]: ${formatMetricNum(
+          r.val as number,
+          activeMetric.decimals
+        )} ${activeMetric.unit}${dStr}${ind2Part}`;
       })
       .join('; ');
 
     return { seriesSummary, regionsSummary };
-  }, [activeMetric, seriesData, timelineYears, rankedAtInspectedYear]);
+  }, [
+    activeMetric,
+    activeMetric2,
+    seriesData,
+    seriesData2,
+    timelineYears,
+    rankedAtInspectedYear,
+  ]);
 
   if (!activeMetric) return null;
 
-  const fmtVal = (v: number) => v.toFixed(activeMetric.decimals).replace('.', ',');
+  const fmtVal = (v: number) => formatMetricNum(v, activeMetric.decimals);
+  const fmtVal2 = (v: number) =>
+    activeMetric2 ? formatMetricNum(v, activeMetric2.decimals) : String(v);
 
   const handleDownloadPng = () => {
     const exportSeries: MultiRegionCanvasExportSeries[] = seriesData.map((s) => ({
@@ -684,15 +1132,39 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       values: s.values,
     }));
 
+    const exportSecondary =
+      activeMetric2 && seriesData2.length > 0
+        ? {
+            title: activeMetric2.title,
+            unit: activeMetric2.unit,
+            decimals: activeMetric2.decimals,
+            directionSemantics: activeMetric2.direction_semantics,
+            lineStyle: lineStyle2,
+            series: seriesData2.map((s) => ({
+              code: s.code,
+              shortName: s.shortName,
+              fullName: s.fullName,
+              level: s.level,
+              hex: s.hex,
+              isPrimary: s.isPrimary,
+              values: s.values,
+            })),
+          }
+        : null;
+
     downloadMultiRegionCanvasPng({
       indicatorTitle: activeMetric.title,
       unit: activeMetric.unit,
       decimals: activeMetric.decimals,
       directionSemantics: activeMetric.direction_semantics,
+      lineStyle1,
       years: timelineYears,
       activeYearIdx: inspectedYearIdx,
       series: exportSeries,
-      sourceNote: activeMetric.sourceNote,
+      secondaryMetric: exportSecondary,
+      sourceNote: activeMetric2
+        ? `${activeMetric.sourceNote} · ${activeMetric2.sourceNote}`
+        : activeMetric.sourceNote,
       releaseDate: activeMetric.releaseDate,
       brandName,
       subBrand,
@@ -708,7 +1180,6 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     );
   };
 
-  // Group regions by Administrative Level for ultra-clear selection
   const macroRegions = availableRegionsForMetric.filter(
     (r) => r.level === 'Nasional' || r.level === 'Provinsi'
   );
@@ -716,23 +1187,33 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     (r) => r.level === 'Kabupaten' || r.level === 'Kota'
   );
 
+  const dash1 = getSvgDashArray(lineStyle1);
+  const dash2 = getSvgDashArray(lineStyle2);
+
+  const lineStyleDropdownOptions: DropdownOption[] = LINE_STYLE_OPTIONS.map(
+    (opt) => ({
+      value: opt.value,
+      label: opt.label,
+    })
+  );
+
   return (
     <section className="space-y-6">
       {/* =====================================================================
-          1. CONTROL HEADER CARD: Indicator Selector + Presets + Export HD PNG
+          1. CONTROL HEADER CARD: Indicator 1 & Optional Indicator 2 + Line Styles + Presets + Export PNG
          ===================================================================== */}
       <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_28px_-8px_rgba(15,23,42,0.08)] space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-neutral-200/80 dark:border-slate-800">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider text-[#0284C7] dark:text-sky-400">
               <Layers className="w-3.5 h-3.5" />
-              <span>Animasi Tren Lintas Wilayah &amp; Level</span>
+              <span>Animasi Tren Lintas Wilayah &amp; Dual Indikator</span>
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold text-[#141414] dark:text-white tracking-tight">
-              Bandingkan Pergerakan Antar Daerah dalam Satu Kanvas Interaktif
+              Bandingkan Pergerakan Antar Daerah hingga 2 Indikator Sekaligus
             </h2>
             <p className="text-xs text-neutral-500 dark:text-slate-400 max-w-2xl">
-              Pilih indikator dan bebas centang kombinasi Kabupaten/Kota, Provinsi Kalimantan Barat, hingga Nasional. Putar animasi pergerakan antar tahun lalu ekspor hasilnya ke PNG HD siap presentasi.
+              Angka label bersifat diskrit sesuai rilis tahun resmi. Putar animasi, klik langsung titik tahun untuk lompat cepat, ubah mode Layar Penuh, atau sandingkan Indikator ke-2 dengan Dual Sumbu Y.
             </p>
           </div>
 
@@ -779,68 +1260,145 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           </div>
         </div>
 
-        {/* Row 2: Indicator Picker + Quick Region Presets + Drawer Toggle */}
+        {/* Row 2: Dual Indicator Pickers & Line Style Controls */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-          <div className="lg:col-span-5 space-y-1.5">
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
-              1. Pilih Indikator Strategis
-            </label>
-            <CustomDropdown
-              value={activeMetric.statistic_id}
-              options={indicatorDropdownOptions}
-              onChange={(val) => setSelectedStatId(val)}
-              ariaLabel="Pilih Indikator Animasi Tren"
-              icon={<TrendingUp className="w-3.5 h-3.5 text-[#0284C7]" />}
-              className="w-full"
-              menuWidthClass="w-full min-w-[300px]"
-            />
+          {/* Indicator 1 Picker + Line Style */}
+          <div className="lg:col-span-6 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
+                1. Indikator Utama {isDualMode ? '(Sumbu Y Kiri · ●)' : ''}
+              </label>
+              <span className="text-[10.5px] font-bold text-[#0284C7] dark:text-sky-400">
+                Gaya Garis 1
+              </span>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <CustomDropdown
+                value={activeMetric.statistic_id}
+                options={indicatorDropdownOptions}
+                onChange={(val) => {
+                  setSelectedStatId(val);
+                  if (val === selectedStatId2) {
+                    setSelectedStatId2(null);
+                  }
+                }}
+                ariaLabel="Pilih Indikator Utama Animasi Tren"
+                icon={<TrendingUp className="w-3.5 h-3.5 text-[#0284C7]" />}
+                className="flex-1 min-w-0"
+                menuWidthClass="w-full min-w-[280px]"
+              />
+              <CustomDropdown
+                value={lineStyle1}
+                options={lineStyleDropdownOptions}
+                onChange={(val) => setLineStyle1(val as TrajectoryLineStyle)}
+                ariaLabel="Gaya Garis Indikator 1"
+                className="sm:w-[145px] shrink-0"
+                menuWidthClass="min-w-[150px]"
+              />
+            </div>
           </div>
 
-          <div className="lg:col-span-7 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
-                2. Preset Cepat Perbandingan Level &amp; Wilayah
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowRegionDrawer((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0284C7] dark:text-sky-400 hover:underline cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>
-                  {showRegionDrawer
-                    ? 'Sembunyikan Pilihan Daerah'
-                    : `Pilih Manual (${effectiveRegionCodes.length} wilayah)`}
-                </span>
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {REGION_PRESETS.map((preset) => {
-                const availSet = new Set(
-                  availableRegionsForMetric.map((r) => r.code)
-                );
-                const validCodes = preset.codes.filter((c) => availSet.has(c));
-                if (validCodes.length === 0) return null;
-                const isMatch =
-                  validCodes.length === effectiveRegionCodes.length &&
-                  validCodes.every((c) => effectiveRegionCodes.includes(c));
-                return (
+          {/* Optional Indicator 2 Picker + Line Style (Max 2 Indicators) */}
+          <div className="lg:col-span-6 space-y-1.5">
+            {!activeMetric2 ? (
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
+                  2. Indikator Pembanding (Opsional · Maks. 2)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddSecondIndicator}
+                  disabled={unifiedMetrics.length < 2}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-neutral-300 dark:border-slate-700 hover:border-[#0284C7] dark:hover:border-sky-500 bg-[#F8FAFC] dark:bg-slate-900/60 text-xs font-extrabold text-neutral-700 dark:text-slate-200 hover:text-[#0284C7] dark:hover:text-sky-400 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>+ Bandingkan Indikator ke-2 (Dual Sumbu Y)</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                    2. Indikator Pembanding (Sumbu Y Kanan · ◆)
+                  </label>
                   <button
-                    key={preset.id}
                     type="button"
-                    onClick={() => persistRegions(validCodes)}
-                    title={preset.description}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      isMatch
-                        ? 'bg-[#141414] dark:bg-sky-600 text-white border-[#141414] dark:border-sky-500 shadow-xs'
-                        : 'bg-[#F8FAFC] dark:bg-slate-800/80 text-neutral-700 dark:text-slate-200 border-neutral-200 dark:border-slate-700 hover:border-sky-400'
-                    }`}
+                    onClick={() => setSelectedStatId2(null)}
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                   >
-                    {preset.label}
+                    <X className="w-3 h-3" />
+                    <span>Hapus Indikator 2</span>
                   </button>
-                );
-              })}
-            </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <CustomDropdown
+                    value={activeMetric2.statistic_id}
+                    options={indicator2DropdownOptions}
+                    onChange={(val) => setSelectedStatId2(val)}
+                    ariaLabel="Pilih Indikator Pembanding ke-2"
+                    icon={<TrendingUp className="w-3.5 h-3.5 text-amber-600" />}
+                    className="flex-1 min-w-0"
+                    menuWidthClass="w-full min-w-[280px]"
+                  />
+                  <CustomDropdown
+                    value={lineStyle2}
+                    options={lineStyleDropdownOptions}
+                    onChange={(val) => setLineStyle2(val as TrajectoryLineStyle)}
+                    ariaLabel="Gaya Garis Indikator 2"
+                    className="sm:w-[145px] shrink-0"
+                    menuWidthClass="min-w-[150px]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Row 3: Quick Region Presets + Drawer Toggle */}
+        <div className="space-y-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
+              3. Preset Cepat Perbandingan Level &amp; Wilayah
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowRegionDrawer((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0284C7] dark:text-sky-400 hover:underline cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>
+                {showRegionDrawer
+                  ? 'Sembunyikan Pilihan Daerah'
+                  : `Pilih Manual (${effectiveRegionCodes.length} wilayah)`}
+              </span>
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {REGION_PRESETS.map((preset) => {
+              const availSet = new Set(
+                availableRegionsForMetric.map((r) => r.code)
+              );
+              const validCodes = preset.codes.filter((c) => availSet.has(c));
+              if (validCodes.length === 0) return null;
+              const isMatch =
+                validCodes.length === effectiveRegionCodes.length &&
+                validCodes.every((c) => effectiveRegionCodes.includes(c));
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => persistRegions(validCodes)}
+                  title={preset.description}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    isMatch
+                      ? 'bg-[#141414] dark:bg-sky-600 text-white border-[#141414] dark:border-sky-500 shadow-xs'
+                      : 'bg-[#F8FAFC] dark:bg-slate-800/80 text-neutral-700 dark:text-slate-200 border-neutral-200 dark:border-slate-700 hover:border-sky-400'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -970,31 +1528,139 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       </div>
 
       {/* =====================================================================
-          2. INTERACTIVE ANIMATED MULTI-REGION CANVAS + PLAY/PAUSE TRANSPORT BAR
+          2. INTERACTIVE ANIMATED MULTI-REGION CANVAS + FULLSCREEN PRESENTATION STAGE
          ===================================================================== */}
-      <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_28px_-8px_rgba(15,23,42,0.08)] space-y-5">
-        {/* Canvas Title (redundant Tahun Aktif badge removed — active year is displayed as large centered Gapminder watermark) */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base sm:text-lg font-extrabold text-[#141414] dark:text-white">
-              {activeMetric.title}
+      <div
+        ref={canvasStageRef}
+        className={
+          isFallbackFullscreen
+            ? 'fixed inset-0 z-50 bg-white dark:bg-[#0B1120] p-4 sm:p-6 overflow-y-auto flex flex-col justify-between gap-4'
+            : isNativeFullscreen
+            ? 'w-full h-full bg-white dark:bg-[#0B1120] p-5 sm:p-7 overflow-y-auto flex flex-col justify-between gap-4'
+            : 'bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_28px_-8px_rgba(15,23,42,0.08)] space-y-5'
+        }
+      >
+        {/* Canvas Stage Header with Dual Indicator Legend + Fullscreen & Export Controls */}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <h3 className="text-base sm:text-lg font-extrabold text-[#141414] dark:text-white leading-snug">
+              {activeMetric2
+                ? `${activeMetric.title}  vs.  ${activeMetric2.title}`
+                : activeMetric.title}
             </h3>
             <p className="text-xs text-neutral-500 dark:text-slate-400">
-              Satuan: <strong>{activeMetric.unit}</strong> ·{' '}
-              {activeMetric.direction_semantics === 'lower_is_better'
-                ? 'Semakin rendah semakin baik'
-                : 'Semakin tinggi semakin baik'}{' '}
-              · Rentang tersedia: {timelineYears[0]}–
-              {timelineYears[timelineYears.length - 1]}
+              {activeMetric2 ? (
+                <>
+                  Sumbu Kiri: <strong>{activeMetric.unit}</strong> · Sumbu Kanan:{' '}
+                  <strong className="text-amber-700 dark:text-amber-400">
+                    {activeMetric2.unit}
+                  </strong>{' '}
+                  · Rentang: {timelineYears[0]}–
+                  {timelineYears[timelineYears.length - 1]}
+                </>
+              ) : (
+                <>
+                  Satuan: <strong>{activeMetric.unit}</strong> ·{' '}
+                  {activeMetric.direction_semantics === 'lower_is_better'
+                    ? 'Semakin rendah semakin baik'
+                    : 'Semakin tinggi semakin baik'}{' '}
+                  · Rentang tersedia: {timelineYears[0]}–
+                  {timelineYears[timelineYears.length - 1]}
+                </>
+              )}
             </p>
+
+            {/* Line Style Legend Strip when Dual Indicator is active */}
+            {activeMetric2 && (
+              <div className="flex flex-wrap items-center gap-4 pt-1.5 text-[11px] font-bold">
+                <div className="inline-flex items-center gap-2 text-[#141414] dark:text-slate-200">
+                  <svg width="30" height="12" className="shrink-0">
+                    <line
+                      x1="1"
+                      y1="6"
+                      x2="29"
+                      y2="6"
+                      stroke="#0284C7"
+                      strokeWidth="2.5"
+                      strokeDasharray={dash1}
+                    />
+                    <circle cx="15" cy="6" r="3" fill="#0284C7" />
+                  </svg>
+                  <span>
+                    Indikator 1 (Y Kiri): {activeMetric.title} ({activeMetric.unit})
+                  </span>
+                </div>
+                <div className="inline-flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                  <svg width="30" height="12" className="shrink-0">
+                    <line
+                      x1="1"
+                      y1="6"
+                      x2="29"
+                      y2="6"
+                      stroke="#D97706"
+                      strokeWidth="2.4"
+                      strokeDasharray={dash2}
+                    />
+                    <polygon points={diamondPoints(15, 6, 3.6)} fill="#D97706" />
+                  </svg>
+                  <span>
+                    Indikator 2 (Y Kanan): {activeMetric2.title} ({activeMetric2.unit})
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Stage Quick Actions: PNG Export (always reachable in Full Screen) + Full Screen Toggle */}
+          <div className="flex items-center gap-2 shrink-0">
+            {isFullscreen && (
+              <button
+                type="button"
+                onClick={handleDownloadPng}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh PNG HD</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              title={
+                isFullscreen
+                  ? 'Keluar dari mode Layar Penuh (Esc)'
+                  : 'Tampilkan animasi grafik dalam mode Layar Penuh'
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold border border-neutral-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-neutral-700 dark:text-slate-200 hover:border-[#0284C7] hover:text-[#0284C7] dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Keluar Layar Penuh</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Layar Penuh</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
 
         {/* SVG Animated Canvas */}
-        <div className="relative rounded-2xl bg-[#F8FAFC] dark:bg-[#0B1120] border border-neutral-200/90 dark:border-slate-800 p-3 sm:p-4 overflow-x-auto">
+        <div
+          className={`relative rounded-2xl bg-[#F8FAFC] dark:bg-[#0B1120] border border-neutral-200/90 dark:border-slate-800 p-3 sm:p-4 overflow-x-auto ${
+            isFullscreen ? 'flex-1 flex items-center justify-center' : ''
+          }`}
+        >
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full min-w-[700px] h-auto select-none"
+            className={
+              isFullscreen
+                ? 'w-full h-full max-h-[68vh] min-w-[720px] select-none'
+                : 'w-full min-w-[720px] h-auto select-none'
+            }
             role="img"
             aria-label={`Animasi tren ${activeMetric.title} lintas wilayah`}
             onMouseLeave={() => setHoveredYearIdx(null)}
@@ -1020,15 +1686,50 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               </clipPath>
             </defs>
 
-            {/* Horizontal Gridlines & Y-Axis Ticks */}
+            {/* Dual Y-Axis Unit Headers (shown in Dual Indicator mode) */}
+            {isDualMode && activeMetric2 && (
+              <>
+                <text
+                  x={padL}
+                  y={padT - 14}
+                  textAnchor="start"
+                  className="fill-[#0284C7] dark:fill-sky-400 text-[11px] font-extrabold"
+                >
+                  ← Ind. 1 ({activeMetric.unit})
+                </text>
+                <text
+                  x={plotR}
+                  y={padT - 14}
+                  textAnchor="end"
+                  className="fill-amber-600 dark:fill-amber-400 text-[11px] font-extrabold"
+                >
+                  Ind. 2 ({activeMetric2.unit}) →
+                </text>
+                <line
+                  x1={plotR}
+                  x2={plotR}
+                  y1={padT}
+                  y2={padT + plotH}
+                  stroke={
+                    isDarkMode
+                      ? 'rgba(251, 191, 36, 0.35)'
+                      : 'rgba(217, 119, 6, 0.35)'
+                  }
+                  strokeWidth={1.2}
+                />
+              </>
+            )}
+
+            {/* Horizontal Gridlines & Left Y1 Ticks (+ Right Y2 Ticks when Dual Mode) */}
             {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
               const yPos = padT + plotH - ratio * plotH;
-              const tickVal = minY + ratio * spanY;
+              const tickVal1 = minY + ratio * spanY;
+              const tickVal2 = minY2 + ratio * spanY2;
               return (
                 <g key={ratio}>
                   <line
                     x1={padL}
-                    x2={svgW - padR}
+                    x2={plotR}
                     y1={yPos}
                     y2={yPos}
                     stroke={
@@ -1045,13 +1746,23 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     textAnchor="end"
                     className="fill-neutral-500 dark:fill-slate-400 text-[11px] font-mono-tabular font-semibold"
                   >
-                    {fmtVal(tickVal)}
+                    {fmtVal(tickVal1)}
                   </text>
+                  {isDualMode && activeMetric2 && (
+                    <text
+                      x={plotR + 10}
+                      y={yPos + 4}
+                      textAnchor="start"
+                      className="fill-amber-700 dark:fill-amber-400 text-[11px] font-mono-tabular font-semibold"
+                    >
+                      {fmtVal2(tickVal2)}
+                    </text>
+                  )}
                 </g>
               );
             })}
 
-            {/* Large centered Gapminder-style subtle year watermark */}
+            {/* Large Centered Gapminder-style Subtle Discrete Year Watermark */}
             {activeYearLabel && (
               <text
                 x={padL + plotW / 2}
@@ -1060,14 +1771,18 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                 dominantBaseline="central"
                 fontSize={164}
                 fontWeight={800}
-                fill={isDarkMode ? 'rgba(148, 163, 184, 0.085)' : 'rgba(15, 23, 42, 0.06)'}
+                fill={
+                  isDarkMode
+                    ? 'rgba(148, 163, 184, 0.085)'
+                    : 'rgba(15, 23, 42, 0.06)'
+                }
                 className="font-mono-tabular tracking-tight pointer-events-none select-none"
               >
                 {activeYearLabel}
               </text>
             )}
 
-            {/* Vertical Year Columns & Interactive Hover Hit Zones */}
+            {/* Vertical Year Columns & Clickable X-Axis Year Checkpoints */}
             {timelineYears.map((yr, idx) => {
               const xPos = getX(idx);
               const isInspected = idx === inspectedYearIdx;
@@ -1090,79 +1805,139 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     />
                   )}
 
+                  {/* Full-column click + hover hit zone */}
                   <rect
                     x={xPos - colW / 2}
                     y={padT - 8}
                     width={colW}
-                    height={plotH + 38}
+                    height={plotH + 46}
                     fill="transparent"
                     className="cursor-pointer"
                     onMouseEnter={() => {
                       if (!isPlaying) setHoveredYearIdx(idx);
                     }}
-                    onClick={() => {
-                      setIsPlaying(false);
-                      setAnimProgress(idx);
-                      setHoveredYearIdx(null);
-                    }}
+                    onClick={() => handleJumpToYear(idx)}
                   />
 
-                  {isInspected ? (
-                    <g>
-                      <rect
-                        x={xPos - 24}
-                        y={padT + plotH + 10}
-                        width={48}
-                        height={22}
-                        rx={7}
-                        fill="#0284C7"
-                      />
-                      <text
-                        x={xPos}
-                        y={padT + plotH + 25}
-                        textAnchor="middle"
-                        className="fill-white text-[11px] font-extrabold font-mono-tabular"
-                      >
-                        {yr}
-                      </text>
-                    </g>
-                  ) : (
-                    <text
-                      x={xPos}
-                      y={padT + plotH + 25}
-                      textAnchor="middle"
-                      className={`text-[11px] font-bold font-mono-tabular ${
-                        idx <= activeYearIdx
-                          ? 'fill-neutral-600 dark:fill-slate-300'
-                          : 'fill-neutral-300 dark:fill-slate-600'
-                      }`}
-                    >
-                      {yr}
-                    </text>
-                  )}
+                  {/* Clickable X-Axis Year Pill/Button */}
+                  <g
+                    className="cursor-pointer"
+                    onClick={() => handleJumpToYear(idx)}
+                  >
+                    {isInspected ? (
+                      <>
+                        <rect
+                          x={xPos - 25}
+                          y={padT + plotH + 10}
+                          width={50}
+                          height={23}
+                          rx={8}
+                          fill="#0284C7"
+                        />
+                        <text
+                          x={xPos}
+                          y={padT + plotH + 25.5}
+                          textAnchor="middle"
+                          className="fill-white text-[11px] font-extrabold font-mono-tabular"
+                        >
+                          {yr}
+                        </text>
+                      </>
+                    ) : (
+                      <>
+                        <rect
+                          x={xPos - 22}
+                          y={padT + plotH + 11}
+                          width={44}
+                          height={21}
+                          rx={7}
+                          fill="transparent"
+                          className="hover:fill-sky-100/80 dark:hover:fill-slate-800/80 transition-colors"
+                        />
+                        <text
+                          x={xPos}
+                          y={padT + plotH + 25.5}
+                          textAnchor="middle"
+                          className={`text-[11px] font-bold font-mono-tabular ${
+                            idx <= discreteYearIdx
+                              ? 'fill-neutral-600 dark:fill-slate-300'
+                              : 'fill-neutral-400 dark:fill-slate-500'
+                          }`}
+                        >
+                          {yr}
+                        </text>
+                      </>
+                    )}
+                  </g>
                 </g>
               );
             })}
 
-            {/* Ghost faint future preview curves so user sees where trajectories are heading */}
-            {renderedSeries.items.map((item) =>
+            {/* Ghost Faint Preview Curves — Indikator 2 (behind) & Indikator 1 */}
+            {renderedData.items2.map((item) =>
               item.pts.length > 1 ? (
                 <path
-                  key={`ghost-${item.code}`}
+                  key={`ghost2-${item.code}`}
+                  d={item.fullPath}
+                  fill="none"
+                  stroke={item.hex}
+                  strokeWidth={1.3}
+                  strokeOpacity={0.14}
+                  strokeDasharray={dash2}
+                />
+              ) : null
+            )}
+            {renderedData.items1.map((item) =>
+              item.pts.length > 1 ? (
+                <path
+                  key={`ghost1-${item.code}`}
                   d={item.fullPath}
                   fill="none"
                   stroke={item.hex}
                   strokeWidth={1.5}
                   strokeOpacity={0.14}
-                  strokeDasharray={item.code === '0000' ? '5 4' : undefined}
+                  strokeDasharray={
+                    dash1 ?? (!isDualMode && item.code === '0000' ? '5 4' : undefined)
+                  }
                 />
               ) : null
             )}
 
             {/* Animated Clipped Active Curves */}
             <g clipPath="url(#trajectoryRevealClip)">
-              {renderedSeries.items.map((item) => (
-                <g key={`curve-${item.code}`}>
+              {/* Indicator 2 Curves (Right Y-Axis, Diamond Markers, User-chosen Line Style) */}
+              {renderedData.items2.map((item) => (
+                <g key={`curve2-${item.code}`}>
+                  {item.pts.length > 1 && (
+                    <path
+                      d={item.fullPath}
+                      fill="none"
+                      stroke={item.hex}
+                      strokeWidth={item.isPrimary ? 2.8 : 2.1}
+                      strokeLinecap="round"
+                      strokeOpacity={0.9}
+                      strokeDasharray={dash2}
+                    />
+                  )}
+                  {item.pts.map((pt) => (
+                    <polygon
+                      key={`pt2-${item.code}-${pt.year}`}
+                      points={diamondPoints(
+                        pt.x,
+                        pt.y,
+                        pt.idx === inspectedYearIdx ? 5.2 : 3.6
+                      )}
+                      fill={isDarkMode ? '#0B1120' : '#FFFFFF'}
+                      stroke={item.hex}
+                      strokeWidth={1.9}
+                    />
+                  ))}
+                </g>
+              ))}
+
+              {/* Indicator 1 Curves (Left Y-Axis, Circle Markers, User-chosen Line Style) */}
+              {renderedData.items1.map((item) => (
+                <g key={`curve1-${item.code}`}>
                   {item.areaPath && (
                     <path d={item.areaPath} fill="url(#khCanvasAreaGrad)" />
                   )}
@@ -1173,12 +1948,15 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                       stroke={item.hex}
                       strokeWidth={item.isPrimary ? 3.8 : 2.5}
                       strokeLinecap="round"
-                      strokeDasharray={item.code === '0000' ? '7 4' : undefined}
+                      strokeDasharray={
+                        dash1 ??
+                        (!isDualMode && item.code === '0000' ? '7 4' : undefined)
+                      }
                     />
                   )}
                   {item.pts.map((pt) => (
                     <circle
-                      key={`${item.code}-${pt.year}`}
+                      key={`pt1-${item.code}-${pt.year}`}
                       cx={pt.x}
                       cy={pt.y}
                       r={
@@ -1197,11 +1975,28 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               ))}
             </g>
 
-            {/* Live Moving Head Markers + De-Overlapped Right-Side Value Badges */}
-            {renderedSeries.items.map(
+            {/* Live Moving Head Markers — Indikator 2 (Diamonds) & Indikator 1 (Circles) */}
+            {renderedData.items2.map(
               (item) =>
                 item.head && (
-                  <g key={`head-${item.code}`}>
+                  <g key={`head2-${item.code}`}>
+                    <polygon
+                      points={diamondPoints(
+                        item.head.x,
+                        item.head.y,
+                        item.isPrimary ? 6.5 : 5.4
+                      )}
+                      fill={item.hex}
+                      stroke={isDarkMode ? '#0B1120' : '#FFFFFF'}
+                      strokeWidth={2}
+                    />
+                  </g>
+                )
+            )}
+            {renderedData.items1.map(
+              (item) =>
+                item.head && (
+                  <g key={`head1-${item.code}`}>
                     {item.isPrimary && (
                       <circle
                         cx={item.head.x}
@@ -1223,28 +2018,72 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                 )
             )}
 
-            {renderedSeries.labels.map((lbl) => {
-              const labelX = svgW - padR + 14;
+            {/* Separate De-Overlapped Right-Edge Discrete Labels (never interpolated!) */}
+            {renderedData.labels.map((lbl) => {
+              const labelStartX = plotR + rightAxisW + 14;
+              const swatchLen = isDualMode ? 20 : 0;
+              const textX = isDualMode
+                ? labelStartX + swatchLen + 8
+                : labelStartX;
+              const lblDash = getSvgDashArray(lbl.lineStyle);
+
               return (
-                <g key={`lbl-${lbl.code}`}>
+                <g key={lbl.key}>
                   <line
                     x1={lbl.headX + 6}
                     y1={lbl.rawY}
-                    x2={labelX - 4}
+                    x2={labelStartX - 5}
                     y2={lbl.y}
                     stroke={lbl.hex}
-                    strokeOpacity={0.4}
-                    strokeWidth={1.1}
+                    strokeOpacity={0.34}
+                    strokeWidth={1.05}
+                    strokeDasharray={
+                      lbl.indicatorIndex === 2 ? '3 3' : undefined
+                    }
                   />
+
+                  {/* Miniature line-style + marker swatch in Dual Indicator mode */}
+                  {isDualMode && (
+                    <g>
+                      <line
+                        x1={labelStartX}
+                        y1={lbl.y}
+                        x2={labelStartX + swatchLen}
+                        y2={lbl.y}
+                        stroke={lbl.hex}
+                        strokeWidth={2.1}
+                        strokeDasharray={lblDash}
+                      />
+                      {lbl.indicatorIndex === 2 ? (
+                        <polygon
+                          points={diamondPoints(
+                            labelStartX + swatchLen / 2,
+                            lbl.y,
+                            3.1
+                          )}
+                          fill={lbl.hex}
+                        />
+                      ) : (
+                        <circle
+                          cx={labelStartX + swatchLen / 2}
+                          cy={lbl.y}
+                          r={2.6}
+                          fill={lbl.hex}
+                        />
+                      )}
+                    </g>
+                  )}
+
                   <text
-                    x={labelX}
-                    y={lbl.y + 4}
+                    x={textX}
+                    y={lbl.y + 3.8}
                     fill={lbl.hex}
-                    className={`text-[11px] font-mono-tabular ${
-                      lbl.isPrimary ? 'font-black' : 'font-bold'
-                    }`}
+                    className={`font-mono-tabular ${
+                      isDualMode ? 'text-[10.5px]' : 'text-[11px]'
+                    } ${lbl.isPrimary ? 'font-black' : 'font-bold'}`}
                   >
-                    {lbl.shortName} · {fmtVal(lbl.val)}
+                    {lbl.shortName} · {lbl.valStr}
+                    {isDualMode ? ` ${lbl.unit}` : ''}
                   </text>
                 </g>
               );
@@ -1252,182 +2091,256 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           </svg>
         </div>
 
-        {/* Play / Pause / Replay / Speed / Year Scrubber Transport Controls */}
-        <div className="rounded-2xl bg-[#F8FAFC] dark:bg-slate-900/90 border border-neutral-200/90 dark:border-slate-800 p-3.5 sm:p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3.5">
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleTogglePlay}
-              disabled={maxStep <= 0}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-40 transition-colors cursor-pointer shadow-xs"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="w-4 h-4" />
-                  <span>Jeda</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4" />
-                  <span>
-                    {animProgress >= maxStep - 0.01 ? 'Putar Ulang' : 'Putar Animasi'}
-                  </span>
-                </>
-              )}
-            </button>
+        {/* Play / Pause (Auto-Locate) / Speed (Default 0.1x) / Timeline Scrubber + Clickable Year Checkpoints */}
+        <div className="rounded-2xl bg-[#F8FAFC] dark:bg-slate-900/90 border border-neutral-200/90 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3.5">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                disabled={maxStep <= 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-40 transition-colors cursor-pointer shadow-xs"
+              >
+                {isPlaying ? (
+                  <>
+                    <Pause className="w-4 h-4" />
+                    <span>
+                      {pauseTargetIdx !== null
+                        ? `Berhenti di ${timelineYears[pauseTargetIdx]}...`
+                        : 'Jeda'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4" />
+                    <span>
+                      {animProgress >= maxStep - 0.01
+                        ? 'Putar Ulang'
+                        : 'Putar Animasi'}
+                    </span>
+                  </>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={handleReplay}
-              disabled={maxStep <= 0}
-              title="Ulangi dari tahun awal"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 text-neutral-600 dark:text-slate-300 hover:text-[#0284C7] transition-colors cursor-pointer disabled:opacity-40"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={handleReplay}
+                disabled={maxStep <= 0}
+                title="Ulangi dari tahun awal"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 text-neutral-600 dark:text-slate-300 hover:text-[#0284C7] transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
 
-            {/* Speed Selector (includes ultra-smooth slow speeds 0.1x & 0.25x) */}
-            <div className="inline-flex items-center bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 rounded-xl p-0.5 text-[11px] font-bold">
-              <FastForward className="w-3.5 h-3.5 text-neutral-400 mx-1.5 shrink-0" />
-              {([0.1, 0.25, 0.5, 1, 2] as const).map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => setPlaybackSpeed(spd)}
-                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer font-mono-tabular ${
-                    playbackSpeed === spd
-                      ? 'bg-[#141414] dark:bg-sky-600 text-white'
-                      : 'text-neutral-600 dark:text-slate-300 hover:bg-neutral-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {spd}×
-                </button>
-              ))}
+              {/* Speed Selector (default 0.1x) */}
+              <div className="inline-flex items-center bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 rounded-xl p-0.5 text-[11px] font-bold">
+                <FastForward className="w-3.5 h-3.5 text-neutral-400 mx-1.5 shrink-0" />
+                {([0.1, 0.25, 0.5, 1, 2] as const).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => setPlaybackSpeed(spd)}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer font-mono-tabular ${
+                      playbackSpeed === spd
+                        ? 'bg-[#141414] dark:bg-sky-600 text-white'
+                        : 'text-neutral-600 dark:text-slate-300 hover:bg-neutral-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {spd}×
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Interactive Timeline Scrubber (snaps to integer year on pointer release) */}
+            <div className="flex-1 flex items-center gap-3 min-w-0">
+              <span className="text-xs font-mono-tabular font-bold text-neutral-500 dark:text-slate-400 shrink-0">
+                {timelineYears[0] || '—'}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, maxStep)}
+                step={0.01}
+                disabled={maxStep <= 0}
+                value={maxStep > 0 ? animProgress : 1}
+                onChange={(e) => {
+                  setIsPlaying(false);
+                  setPauseTargetIdx(null);
+                  setHoveredYearIdx(null);
+                  setAnimProgress(parseFloat(e.target.value));
+                }}
+                onMouseUp={() =>
+                  setAnimProgress((prev) =>
+                    Math.min(maxStep, Math.max(0, Math.round(prev)))
+                  )
+                }
+                onTouchEnd={() =>
+                  setAnimProgress((prev) =>
+                    Math.min(maxStep, Math.max(0, Math.round(prev)))
+                  )
+                }
+                aria-label="Geser Tahun Pergerakan Grafik"
+                className="flex-1 accent-[#0284C7] cursor-pointer"
+              />
+              <span className="text-xs font-mono-tabular font-bold text-neutral-500 dark:text-slate-400 shrink-0">
+                {timelineYears[timelineYears.length - 1] || '—'}
+              </span>
             </div>
           </div>
 
-          {/* Interactive Timeline Scrubber */}
-          <div className="flex-1 flex items-center gap-3 min-w-0">
-            <span className="text-xs font-mono-tabular font-bold text-neutral-500 dark:text-slate-400 shrink-0">
-              {timelineYears[0] || '—'}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, maxStep)}
-              step={0.01}
-              disabled={maxStep <= 0}
-              value={maxStep > 0 ? animProgress : 1}
-              onChange={(e) => {
-                setIsPlaying(false);
-                setHoveredYearIdx(null);
-                setAnimProgress(parseFloat(e.target.value));
-              }}
-              aria-label="Geser Tahun Pergerakan Grafik"
-              className="flex-1 accent-[#0284C7] cursor-pointer"
-            />
-            <span className="text-xs font-mono-tabular font-bold text-neutral-500 dark:text-slate-400 shrink-0">
-              {timelineYears[timelineYears.length - 1] || '—'}
-            </span>
-          </div>
+          {/* Clickable Year Checkpoint Row inside Play Bar */}
+          {timelineYears.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-200/75 dark:border-slate-800">
+              <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-neutral-400 dark:text-slate-500 mr-1">
+                Titik Tahun:
+              </span>
+              {timelineYears.map((yr, idx) => {
+                const isActive = idx === inspectedYearIdx;
+                const isReached = idx <= discreteYearIdx;
+                const isSettleTarget = idx === pauseTargetIdx;
+                return (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => handleJumpToYear(idx)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono-tabular font-extrabold border transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#0284C7] text-white border-[#0284C7] shadow-2xs'
+                        : isSettleTarget
+                        ? 'bg-sky-100 dark:bg-sky-900/60 text-[#0284C7] dark:text-sky-300 border-sky-400 animate-pulse'
+                        : isReached
+                        ? 'bg-white dark:bg-slate-800 text-neutral-700 dark:text-slate-200 border-neutral-200 dark:border-slate-700 hover:border-[#0284C7]'
+                        : 'bg-transparent text-neutral-400 dark:text-slate-500 border-neutral-200/70 dark:border-slate-800 hover:text-neutral-700 dark:hover:text-slate-200 hover:border-neutral-300'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isActive
+                          ? 'bg-white'
+                          : isReached
+                          ? 'bg-[#0284C7]'
+                          : 'bg-neutral-300 dark:bg-slate-600'
+                      }`}
+                    />
+                    <span>{yr}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Live Ranked Cards at Active / Inspected Year */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-xs font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
-              Peringkat Wilayah Terpilih — Tahun {activeYearLabel}
-            </h4>
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-slate-400">
-              <Info className="w-3.5 h-3.5 text-[#0284C7]" />
-              <span>
-                Sumber: {activeMetric.sourceNote}
-                {activeMetric.releaseDate
-                  ? ` · Rilis ${formatIndonesianDate(activeMetric.releaseDate)}`
-                  : ''}
+        {/* Live Ranked Cards at Active / Inspected Year (hidden in compact fullscreen to keep canvas huge) */}
+        {!isFullscreen && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
+                Peringkat Wilayah Terpilih — Tahun {activeYearLabel}
+              </h4>
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-slate-400">
+                <Info className="w-3.5 h-3.5 text-[#0284C7]" />
+                <span>
+                  Sumber: {activeMetric.sourceNote}
+                  {activeMetric.releaseDate
+                    ? ` · Rilis ${formatIndonesianDate(activeMetric.releaseDate)}`
+                    : ''}
+                </span>
               </span>
-            </span>
-          </div>
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {rankedAtInspectedYear.map((row, idx) => {
-              const connotation =
-                row.delta !== null
-                  ? evaluateChangeConnotation(
-                      row.delta,
-                      activeMetric.direction_semantics
-                    )
-                  : null;
-              return (
-                <div
-                  key={row.code}
-                  className={`rounded-2xl p-3.5 border transition-all ${
-                    row.isPrimary
-                      ? 'bg-sky-50/80 dark:bg-sky-950/40 border-sky-300 dark:border-sky-700 shadow-xs'
-                      : 'bg-[#F8FAFC] dark:bg-slate-900/70 border-neutral-200/90 dark:border-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: row.hex }}
-                      />
-                      <span>
-                        #{idx + 1} · {row.level}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {rankedAtInspectedYear.map((row, idx) => {
+                const connotation =
+                  row.delta !== null
+                    ? evaluateChangeConnotation(
+                        row.delta,
+                        activeMetric.direction_semantics
+                      )
+                    : null;
+                return (
+                  <div
+                    key={row.code}
+                    className={`rounded-2xl p-3.5 border transition-all ${
+                      row.isPrimary
+                        ? 'bg-sky-50/80 dark:bg-sky-950/40 border-sky-300 dark:border-sky-700 shadow-xs'
+                        : 'bg-[#F8FAFC] dark:bg-slate-900/70 border-neutral-200/90 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: row.hex }}
+                        />
+                        <span>
+                          #{idx + 1} · {row.level}
+                        </span>
                       </span>
-                    </span>
-                    <span className="text-[10px] font-mono-tabular font-bold text-neutral-400 dark:text-slate-500">
-                      {row.yearUsed}
-                    </span>
-                  </div>
-
-                  <div className="text-xs font-extrabold text-[#141414] dark:text-white truncate">
-                    {row.fullName}
-                  </div>
-
-                  <div className="mt-2 flex items-baseline justify-between gap-2">
-                    <div className="flex items-baseline gap-1">
-                      <span
-                        className="text-xl font-black font-mono-tabular"
-                        style={{
-                          color: row.isPrimary ? row.hex : undefined,
-                        }}
-                      >
-                        {fmtVal(row.val as number)}
-                      </span>
-                      <span className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400">
-                        {activeMetric.unit}
+                      <span className="text-[10px] font-mono-tabular font-bold text-neutral-400 dark:text-slate-500">
+                        {row.yearUsed}
                       </span>
                     </div>
 
-                    {row.delta !== null && (
-                      <span
-                        className={`inline-flex items-center gap-0.5 text-[11px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md ${
-                          connotation?.isFavorable
-                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                            : connotation?.isUnfavorable
-                            ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                            : 'bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {row.delta >= 0 ? (
-                          <ArrowUpRight className="w-3 h-3" />
-                        ) : (
-                          <ArrowDownRight className="w-3 h-3" />
-                        )}
-                        <span>
-                          {row.delta > 0 ? '+' : ''}
-                          {fmtVal(row.delta)}
+                    <div className="text-xs font-extrabold text-[#141414] dark:text-white truncate">
+                      {row.fullName}
+                    </div>
+
+                    <div className="mt-2 flex items-baseline justify-between gap-2">
+                      <div className="flex items-baseline gap-1">
+                        <span
+                          className="text-xl font-black font-mono-tabular"
+                          style={{
+                            color: row.isPrimary ? row.hex : undefined,
+                          }}
+                        >
+                          {fmtVal(row.val as number)}
                         </span>
-                      </span>
+                        <span className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400">
+                          {activeMetric.unit}
+                        </span>
+                      </div>
+
+                      {row.delta !== null && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[11px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md ${
+                            connotation?.isFavorable
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : connotation?.isUnfavorable
+                              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                              : 'bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {row.delta >= 0 ? (
+                            <ArrowUpRight className="w-3 h-3" />
+                          ) : (
+                            <ArrowDownRight className="w-3 h-3" />
+                          )}
+                          <span>
+                            {row.delta > 0 ? '+' : ''}
+                            {fmtVal(row.delta)}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Indicator 2 Discrete Value Sub-row */}
+                    {activeMetric2 && row.val2 !== null && (
+                      <div className="mt-2 pt-2 border-t border-neutral-200/75 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate text-amber-700 dark:text-amber-400 font-bold">
+                          ◆ {activeMetric2.title.slice(0, 22)}
+                        </span>
+                        <span className="font-mono-tabular font-extrabold text-[#141414] dark:text-slate-100 shrink-0">
+                          {fmtVal2(row.val2)} {activeMetric2.unit}
+                        </span>
+                      </div>
                     )}
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* =====================================================================
@@ -1435,14 +2348,26 @@ export const RegionalTrajectoryCanvasSection: React.FC<
          ===================================================================== */}
       <AiChartAnalyzerPanel
         contextType="regional_benchmark"
-        title={`Animasi Tren: ${activeMetric.title}`}
+        title={
+          activeMetric2
+            ? `Animasi Tren Dual Indikator: ${activeMetric.title} vs ${activeMetric2.title}`
+            : `Animasi Tren: ${activeMetric.title}`
+        }
         subtitle={`Perbandingan ${seriesData.length} wilayah terpilih (${timelineYears[0] || ''}–${activeYearLabel})`}
-        unit={activeMetric.unit}
+        unit={
+          activeMetric2
+            ? `${activeMetric.unit} & ${activeMetric2.unit}`
+            : activeMetric.unit
+        }
         directionSemantics={activeMetric.direction_semantics}
         seriesSummary={aiSummaryStrings.seriesSummary}
         selectedYear={activeYearLabel}
         regionsSummary={aiSummaryStrings.regionsSummary}
-        officialNotes={activeMetric.sourceNote}
+        officialNotes={
+          activeMetric2
+            ? `${activeMetric.sourceNote} · ${activeMetric2.sourceNote}`
+            : activeMetric.sourceNote
+        }
         onAnalysisChange={(res) => setCanvasAiAnalysis(res)}
       />
     </section>
