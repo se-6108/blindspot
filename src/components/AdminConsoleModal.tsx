@@ -23,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   Sparkles,
   Square,
@@ -85,8 +86,10 @@ interface AdminConsoleModalProps {
   onSaveIndicator: (
     indicator: StrategicIndicator,
     isNew: boolean
-  ) => Promise<void>;
-  onDeleteIndicator: (indicatorId: string) => Promise<void>;
+  ) => Promise<{ ok: boolean; savedToCloud: boolean; message: string } | void>;
+  onDeleteIndicator: (
+    indicatorId: string
+  ) => Promise<{ ok: boolean; savedToCloud: boolean; message: string } | void>;
   onSaveArticle: (
     article: DataJournalismArticle,
     isNew: boolean
@@ -230,6 +233,12 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
   const [brandDraft, setBrandDraft] = useState<BrandSettingConfig>(brandConfig);
   const [validationError, setValidationError] = useState<string>('');
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [indicatorSearch, setIndicatorSearch] = useState<string>('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [indicatorFeedback, setIndicatorFeedback] = useState<{
+    type: 'cloud' | 'local' | 'error';
+    message: string;
+  } | null>(null);
 
   // Admin AI Organic Article Draft Generator State
   const [draftIndicatorIds, setDraftIndicatorIds] = useState<string[]>([]);
@@ -323,15 +332,21 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
           indicators[0]?.id || 'kh_6108_pertumbuhan_ekonomi',
       });
     }
-  }, [
-    initialEditIndicator,
-    initialEditArticle,
-    initialTab,
-    isOpen,
-    indicators,
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialEditIndicator, initialEditArticle, initialTab, isOpen]);
 
   if (!isOpen) return null;
+
+  const filteredAdminIndicators = indicators.filter((ind) => {
+    const q = indicatorSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      ind.name.toLowerCase().includes(q) ||
+      ind.region_name.toLowerCase().includes(q) ||
+      ind.category.toLowerCase().includes(q) ||
+      ind.id.toLowerCase().includes(q)
+    );
+  });
 
   const handleSelectIndicatorForEdit = (ind: StrategicIndicator) => {
     setIsCreatingNew(false);
@@ -339,6 +354,8 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     setHistoryYearsInput(ind.historical_years.join(', '));
     setHistoryValuesInput(ind.historical_values.join(', '));
     setValidationError('');
+    setConfirmDeleteId(null);
+    setIndicatorFeedback(null);
   };
 
   const handleStartCreateNew = () => {
@@ -351,6 +368,39 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     setHistoryYearsInput(fresh.historical_years.join(', '));
     setHistoryValuesInput(fresh.historical_values.join(', '));
     setValidationError('');
+    setConfirmDeleteId(null);
+    setIndicatorFeedback(null);
+  };
+
+  const handleConfirmDeleteIndicator = async (indicatorId: string) => {
+    setIsSaving(true);
+    setValidationError('');
+    try {
+      const res = await onDeleteIndicator(indicatorId);
+      setConfirmDeleteId(null);
+      if (res && !res.ok) {
+        setIndicatorFeedback({ type: 'error', message: res.message });
+      } else {
+        setIndicatorFeedback({
+          type: res?.savedToCloud ? 'cloud' : 'local',
+          message:
+            res?.message ||
+            'Indikator berhasil dihapus permanen dan tidak akan muncul lagi saat halaman di-refresh.',
+        });
+        if (formData.id === indicatorId) {
+          setIsCreatingNew(true);
+          const fresh = {
+            ...EMPTY_INDICATOR_TEMPLATE,
+            id: `kh_6108_${Date.now().toString().slice(-6)}`,
+          };
+          setFormData(fresh);
+          setHistoryYearsInput(fresh.historical_years.join(', '));
+          setHistoryValuesInput(fresh.historical_values.join(', '));
+        }
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleApplyScrapedNewIndicator = (
@@ -650,8 +700,21 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     };
 
     setIsSaving(true);
+    setIndicatorFeedback(null);
     try {
-      await onSaveIndicator(sanitizedPayload, isCreatingNew);
+      const res = await onSaveIndicator(sanitizedPayload, isCreatingNew);
+      if (res && !res.ok) {
+        setIndicatorFeedback({ type: 'error', message: res.message });
+      } else {
+        setIsCreatingNew(false);
+        setFormData(sanitizedPayload);
+        setIndicatorFeedback({
+          type: res?.savedToCloud ? 'cloud' : 'local',
+          message:
+            res?.message ||
+            'Indikator berhasil disimpan. Data aman saat halaman di-refresh.',
+        });
+      }
     } finally {
       setIsSaving(false);
     }
@@ -1250,25 +1313,76 @@ ON CONFLICT (user_id) DO NOTHING;`}
               TAB 1: KELOLA INDIKATOR (Spacious, Comfortable Form Fields)
              ================================================================= */}
           {activeTab === 'indicators' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="space-y-5">
+              {/* Compact Plain-Language Workflow Guide: CRUD + Scrape BPS */}
+              <div className="bg-white dark:bg-[#111827] border border-sky-200/90 dark:border-sky-900/70 rounded-2xl p-4 sm:p-5 shadow-xs">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/40 border border-sky-200/70 dark:border-sky-900/60">
+                    <div className="font-extrabold text-[#0284C7] dark:text-sky-300 mb-1">
+                      1. Tambah Indikator
+                    </div>
+                    <p className="text-neutral-600 dark:text-slate-300 leading-relaxed">
+                      Klik <strong>Indikator Baru</strong>, isi formulir (atau tarik otomatis via Scrape Cepat di bawah), lalu klik <strong>Simpan ke Supabase</strong>.
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-neutral-50 dark:bg-slate-900 border border-neutral-200/80 dark:border-slate-800">
+                    <div className="font-extrabold text-[#141414] dark:text-white mb-1">
+                      2. Edit Indikator
+                    </div>
+                    <p className="text-neutral-600 dark:text-slate-300 leading-relaxed">
+                      Klik nama indikator di daftar kiri, ubah angka atau deret tahunnya, lalu klik <strong>Simpan Perubahan</strong>. Data langsung permanen walau di-refresh.
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/60">
+                    <div className="font-extrabold text-rose-700 dark:text-rose-300 mb-1">
+                      3. Hapus Indikator
+                    </div>
+                    <p className="text-neutral-600 dark:text-slate-300 leading-relaxed">
+                      Pilih indikator lalu klik <strong>Hapus Indikator</strong> &amp; konfirmasi. Indikator bawaan maupun buatan sendiri terhapus permanen di database.
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/60">
+                    <div className="font-extrabold text-emerald-700 dark:text-emerald-300 mb-1">
+                      4. Mekanisme Hasil Scrape
+                    </div>
+                    <p className="text-neutral-600 dark:text-slate-300 leading-relaxed">
+                      Scrape Cepat di sini <em>mengisi form dulu</em> (klik Simpan agar masuk database). Scrape Lintas Wilayah di tab <strong>Scrape &amp; Verifikasi</strong> langsung menyimpan ke Supabase saat klik Terapkan.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left Sticky Sidebar Directory (3 cols, hidden when Wide Editor Mode is active) */}
               {!isWideEditorMode && (
                 <div className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-[128px] bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[calc(100vh-156px)] shadow-xs">
-                  <div className="p-4 bg-[#F8FAFC] dark:bg-slate-900 border-b border-neutral-200 dark:border-slate-800 flex items-center justify-between">
-                    <span className="text-xs sm:text-sm font-extrabold text-[#141414] dark:text-white">
-                      Daftar Indikator ({indicators.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleStartCreateNew}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#0284C7] rounded-xl hover:bg-sky-700 transition-colors cursor-pointer shadow-2xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Indikator Baru</span>
-                    </button>
+                  <div className="p-4 bg-[#F8FAFC] dark:bg-slate-900 border-b border-neutral-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-extrabold text-[#141414] dark:text-white">
+                        Daftar Indikator ({filteredAdminIndicators.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleStartCreateNew}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#0284C7] rounded-xl hover:bg-sky-700 transition-colors cursor-pointer shadow-2xs shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Indikator Baru</span>
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={indicatorSearch}
+                        onChange={(e) => setIndicatorSearch(e.target.value)}
+                        placeholder="Cari nama indikator atau wilayah..."
+                        className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 rounded-xl text-[#141414] dark:text-slate-100 placeholder:text-neutral-400 focus:outline-none focus:border-[#0284C7]"
+                      />
+                    </div>
                   </div>
                   <div className="divide-y divide-neutral-200/70 dark:divide-slate-800 overflow-y-auto flex-1">
-                    {indicators.map((ind) => (
+                    {filteredAdminIndicators.map((ind) => (
                       <button
                         key={ind.id}
                         type="button"
@@ -1279,14 +1393,21 @@ ON CONFLICT (user_id) DO NOTHING;`}
                             : 'hover:bg-neutral-50 dark:hover:bg-slate-800/70 text-neutral-700 dark:text-slate-300'
                         }`}
                       >
-                        <div className="flex items-center justify-between text-[11px] text-neutral-500 dark:text-slate-400 font-mono-tabular mb-1">
+                        <div className="flex items-center justify-between text-[11px] text-neutral-500 dark:text-slate-400 font-mono-tabular mb-1 gap-2">
                           <span className="truncate">{ind.region_name}</span>
                           <span className="font-bold text-[#0284C7] dark:text-sky-400 shrink-0">
                             {ind.value.replace('.', ',')} {ind.unit}
                           </span>
                         </div>
-                        <div className="font-extrabold text-sm text-[#141414] dark:text-white leading-snug">
-                          {ind.name}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-extrabold text-sm text-[#141414] dark:text-white leading-snug">
+                            {ind.name}
+                          </div>
+                          {!ind.is_show && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 shrink-0">
+                              Sembunyi
+                            </span>
+                          )}
                         </div>
                       </button>
                     ))}
@@ -1318,7 +1439,7 @@ ON CONFLICT (user_id) DO NOTHING;`}
                     </h3>
                   </div>
 
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     {isWideEditorMode && (
                       <button
                         type="button"
@@ -1330,17 +1451,59 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       </button>
                     )}
                     {!isCreatingNew && isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteIndicator(formData.id)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        <span>Hapus Indikator</span>
-                      </button>
+                      confirmDeleteId === formData.id ? (
+                        <div className="inline-flex items-center gap-2 bg-rose-50 dark:bg-rose-950/70 border border-rose-300 dark:border-rose-700 rounded-xl px-3 py-1.5">
+                          <span className="text-xs font-bold text-rose-700 dark:text-rose-200">
+                            Yakin hapus permanen?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleConfirmDeleteIndicator(formData.id)}
+                            className="px-2.5 py-1 text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-50"
+                          >
+                            Ya, Hapus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2.5 py-1 text-xs font-bold text-neutral-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 rounded-lg cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(formData.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>Hapus Indikator</span>
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
+
+                {indicatorFeedback && (
+                  <div
+                    className={`p-4 rounded-2xl border text-xs sm:text-sm font-bold flex items-center gap-2.5 ${
+                      indicatorFeedback.type === 'cloud'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                        : indicatorFeedback.type === 'local'
+                        ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                        : 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-200'
+                    }`}
+                  >
+                    {indicatorFeedback.type === 'error' ? (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{indicatorFeedback.message}</span>
+                  </div>
+                )}
 
                 {validationError && (
                   <div className="p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-2xl text-sm text-rose-700 dark:text-rose-200 font-bold">
@@ -1748,13 +1911,16 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <Save className="w-4 h-4" />
                       <span>
                         {isSaving
-                          ? 'Menyimpan...'
-                          : 'Simpan Indikator ke Cloud'}
+                          ? 'Menyimpan ke Supabase...'
+                          : isCreatingNew
+                          ? 'Simpan Indikator Baru ke Supabase'
+                          : 'Simpan Perubahan ke Supabase'}
                       </span>
                     </button>
                   </div>
                 </div>
               </form>
+              </div>
             </div>
           )}
 

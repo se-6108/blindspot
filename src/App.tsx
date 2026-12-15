@@ -28,6 +28,7 @@ import { GapminderExplorerSection } from './components/GapminderExplorerSection'
 import { IndicatorDetailModal } from './components/IndicatorDetailModal';
 import { PresentationModeModal } from './components/PresentationModeModal';
 import { RegionalBenchmarkSection } from './components/RegionalBenchmarkSection';
+import { RegionalTrajectoryCanvasSection } from './components/RegionalTrajectoryCanvasSection';
 import {
   BRAND_PRESETS,
   CATEGORY_THEME_MAP,
@@ -67,6 +68,19 @@ const BOOTSTRAPPED_ADMIN_EMAIL = 'lulzec6108@gmail.com';
 const PINNED_STORAGE_KEY = 'blindspot_pinned_indicators_v1';
 const THEME_STORAGE_KEY = 'blindspot_theme_mode_v1';
 const BENCHMARK_STORAGE_KEY = 'blindspot_kalbar16_benchmarks_v1';
+const LOCAL_INDICATORS_STORAGE_KEY = 'blindspot_local_indicators_v1';
+const LOCAL_DELETED_INDICATORS_KEY = 'blindspot_local_deleted_indicators_v1';
+const DELETED_INDICATOR_MARKER = 'deleted';
+const DELETED_ARTICLE_MARKER = '__DELETED__';
+
+const DEFAULT_INDICATOR_IDS = new Set(INITIAL_INDICATORS.map((i) => i.id));
+const DEFAULT_ARTICLE_IDS = new Set(INITIAL_ARTICLES.map((a) => a.id));
+
+export interface AdminPersistResult {
+  ok: boolean;
+  savedToCloud: boolean;
+  message: string;
+}
 
 function mapIndicatorFromDb(row: any): StrategicIndicator {
   return {
@@ -225,12 +239,13 @@ const PERIOD_OPTIONS: DropdownOption[] = [
   { value: 'Bulanan', label: 'Bulanan' },
 ];
 
-type NavViewId = 'cards' | 'trend' | 'benchmark' | 'articles';
+type NavViewId = 'cards' | 'trend' | 'benchmark' | 'canvas' | 'articles';
 
 const NAV_ITEMS: { id: NavViewId; label: string }[] = [
   { id: 'cards', label: 'Indikator Utama' },
   { id: 'trend', label: 'Eksplorasi Tren' },
   { id: 'benchmark', label: 'Perbandingan Wilayah' },
+  { id: 'canvas', label: 'Kanvas Wilayah' },
   { id: 'articles', label: 'Artikel' },
 ];
 
@@ -306,8 +321,20 @@ function BlindspotDashboard() {
     }
   }, [isDarkMode]);
 
-  const [indicators, setIndicators] =
-    useState<StrategicIndicator[]>(INITIAL_INDICATORS);
+  const [indicators, setIndicators] = useState<StrategicIndicator[]>(() => {
+    if (!isSupabaseConfigured) {
+      try {
+        const raw = window.localStorage.getItem(LOCAL_INDICATORS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage error
+      }
+    }
+    return INITIAL_INDICATORS;
+  });
   const [benchmarkMetrics, setBenchmarkMetrics] = useState<
     MultiRegionMetricDataset[]
   >(() => {
@@ -322,7 +349,20 @@ function BlindspotDashboard() {
     }
     return KALBAR_MULTI_REGION_BENCHMARKS;
   });
-  const [deletedIds, setDeletedIds] = useState<Record<string, boolean>>({});
+  const [deletedIds, setDeletedIds] = useState<Record<string, boolean>>(() => {
+    if (!isSupabaseConfigured) {
+      try {
+        const raw = window.localStorage.getItem(LOCAL_DELETED_INDICATORS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch {
+        // ignore storage error
+      }
+    }
+    return {};
+  });
   const [articles, setArticles] =
     useState<DataJournalismArticle[]>(INITIAL_ARTICLES);
   const [deletedArticleIds, setDeletedArticleIds] = useState<
@@ -590,25 +630,40 @@ function BlindspotDashboard() {
         if (Array.isArray(indicatorsRes.data) && indicatorsRes.data.length > 0) {
           const mergedMap = new Map<string, StrategicIndicator>();
           INITIAL_INDICATORS.forEach((ind) => mergedMap.set(ind.id, ind));
+          const cloudDeleted: Record<string, boolean> = {};
           indicatorsRes.data.forEach((row) => {
             const data = mapIndicatorFromDb(row);
             if (
-              (data.region_level as string) !== 'Kecamatan' &&
-              !data.region_code.startsWith('6108.')
+              (data.region_level as string) === 'Kecamatan' ||
+              data.region_code.startsWith('6108.')
             ) {
-              mergedMap.set(data.id, data);
+              return;
             }
+            if (String(data.default_theme) === DELETED_INDICATOR_MARKER) {
+              cloudDeleted[data.id] = true;
+              mergedMap.delete(data.id);
+              return;
+            }
+            mergedMap.set(data.id, data);
           });
+          setDeletedIds(cloudDeleted);
           setIndicators(Array.from(mergedMap.values()));
         }
 
         if (Array.isArray(articlesRes.data) && articlesRes.data.length > 0) {
           const mergedArticles = new Map<string, DataJournalismArticle>();
           INITIAL_ARTICLES.forEach((a) => mergedArticles.set(a.id, a));
+          const cloudDeletedArticles: Record<string, boolean> = {};
           articlesRes.data.forEach((row) => {
             const aData = mapArticleFromDb(row);
+            if (aData.kicker === DELETED_ARTICLE_MARKER) {
+              cloudDeletedArticles[aData.id] = true;
+              mergedArticles.delete(aData.id);
+              return;
+            }
             mergedArticles.set(aData.id, aData);
           });
+          setDeletedArticleIds(cloudDeletedArticles);
           setArticles(Array.from(mergedArticles.values()));
         }
       } catch (error) {
@@ -789,51 +844,98 @@ function BlindspotDashboard() {
   const handleSaveIndicator = async (
     payload: StrategicIndicator,
     isNew: boolean
-  ) => {
-    setIndicators((prev) => {
-      const exists = prev.some((i) => i.id === payload.id);
-      if (exists) {
-        return prev.map((i) => (i.id === payload.id ? payload : i));
+  ): Promise<AdminPersistResult> => {
+    const cleanPayload: StrategicIndicator = {
+      ...payload,
+      default_theme:
+        String(payload.default_theme) === DELETED_INDICATOR_MARKER
+          ? 'clean editorial'
+          : payload.default_theme || 'clean editorial',
+      isPublic: true,
+    };
+
+    // If Supabase is configured, verify write to Supabase FIRST so failures are never silently masked!
+    if (supabase && isSupabaseConfigured) {
+      if (!user || !isAdmin) {
+        const msg =
+          'Anda belum masuk sebagai Admin Supabase terverifikasi. Perubahan tidak dapat disimpan ke database.';
+        showToast(msg);
+        return { ok: false, savedToCloud: false, message: msg };
       }
-      return [payload, ...prev];
+
+      try {
+        const { error } = await supabase
+          .from('indicators')
+          .upsert(mapIndicatorToDb(cleanPayload, user.id), {
+            onConflict: 'id',
+          });
+
+        if (error) throw error;
+
+        setIndicators((prev) => {
+          const exists = prev.some((i) => i.id === cleanPayload.id);
+          if (exists) {
+            return prev.map((i) =>
+              i.id === cleanPayload.id ? cleanPayload : i
+            );
+          }
+          return [cleanPayload, ...prev];
+        });
+        if (
+          activeDetailIndicator &&
+          activeDetailIndicator.id === cleanPayload.id
+        ) {
+          setActiveDetailIndicator(cleanPayload);
+        }
+        setDeletedIds((prev) => {
+          const copy = { ...prev };
+          delete copy[cleanPayload.id];
+          return copy;
+        });
+
+        const successMsg = isNew
+          ? `Indikator "${cleanPayload.name}" tersimpan permanen di Supabase.`
+          : `Perubahan "${cleanPayload.name}" tersimpan permanen di Supabase.`;
+        showToast(successMsg);
+        return { ok: true, savedToCloud: true, message: successMsg };
+      } catch (error: any) {
+        console.error('Supabase indicator save error:', error);
+        const rawErr = String(error?.message || '');
+        const friendlyErr = rawErr.toLowerCase().includes('row-level security')
+          ? 'Ditolak RLS Supabase: pastikan email Anda terdaftar di tabel public.admins pada Supabase SQL Editor.'
+          : `Gagal menyimpan ke Supabase: ${rawErr || 'periksa format data & koneksi.'}`;
+        showToast(friendlyErr);
+        return { ok: false, savedToCloud: false, message: friendlyErr };
+      }
+    }
+
+    // Local preview fallback (when Supabase env vars are absent): persist to localStorage so refresh keeps edits
+    setIndicators((prev) => {
+      const exists = prev.some((i) => i.id === cleanPayload.id);
+      const next = exists
+        ? prev.map((i) => (i.id === cleanPayload.id ? cleanPayload : i))
+        : [cleanPayload, ...prev];
+      try {
+        window.localStorage.setItem(
+          LOCAL_INDICATORS_STORAGE_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore storage error
+      }
+      return next;
     });
-    if (activeDetailIndicator && activeDetailIndicator.id === payload.id) {
-      setActiveDetailIndicator(payload);
+    if (
+      activeDetailIndicator &&
+      activeDetailIndicator.id === cleanPayload.id
+    ) {
+      setActiveDetailIndicator(cleanPayload);
     }
-
-    if (!supabase || !isSupabaseConfigured || !user || !isAdmin) {
-      showToast(
-        isNew
-          ? `Indikator "${payload.name}" ditambahkan secara lokal.`
-          : `Data "${payload.name}" berhasil diperbarui secara lokal.`
-      );
-      return;
-    }
-
-    try {
-      const { error } = await supabase
-        .from('indicators')
-        .upsert(mapIndicatorToDb(payload, user.id), { onConflict: 'id' });
-
-      if (error) throw error;
-
-      setDeletedIds((prev) => {
-        const copy = { ...prev };
-        delete copy[payload.id];
-        return copy;
-      });
-
-      showToast(
-        isNew
-          ? `Indikator "${payload.name}" disimpan ke Supabase.`
-          : `Indikator "${payload.name}" diperbarui di Supabase.`
-      );
-    } catch (error: any) {
-      console.error('Supabase indicator save error:', error);
-      showToast(
-        `Gagal menyimpan ke Supabase: ${error?.message || 'periksa kebijakan RLS tabel admins.'}`
-      );
-    }
+    const localMsg = isNew
+      ? `Indikator "${cleanPayload.name}" disimpan di penyimpanan browser (mode lokal).`
+      : `Perubahan "${cleanPayload.name}" disimpan di penyimpanan browser (mode lokal).`;
+    showToast(localMsg);
+    return { ok: true, savedToCloud: false, message: localMsg };
   };
 
   // Apply verified staging updates (single-year or multi-year) from Admin BPS Scraper to benchmark charts + main indicator cards + Cloud Firestore
@@ -944,85 +1046,104 @@ function BlindspotDashboard() {
       return next;
     });
 
-    // 2. Upsert per-year historical series on matching StrategicIndicators & persist to Firestore when verified Admin
+    // 2. Compute updated StrategicIndicators SYNCHRONOUSLY (avoids React 18 async updater empty-array bug)
     const matchedToPersist: StrategicIndicator[] = [];
-    setIndicators((prev) =>
-      prev.map((ind) => {
-        if (ind.statistic_id !== statisticId) return ind;
-        const regYearUpdates = yearlyUpdatesByRegion[ind.region_code];
-        if (!regYearUpdates || Object.keys(regYearUpdates).length === 0) return ind;
+    const nextIndicators = indicators.map((ind) => {
+      if (ind.statistic_id !== statisticId) return ind;
+      const regYearUpdates = yearlyUpdatesByRegion[ind.region_code];
+      if (!regYearUpdates || Object.keys(regYearUpdates).length === 0) return ind;
 
-        // Build exact per-year map from existing indicator history
-        const historyMap = new Map<string, number>();
-        for (let i = 0; i < ind.historical_years.length; i++) {
-          const yr = String(ind.historical_years[i] || '').trim();
-          const vl = Number(ind.historical_values[i]);
-          if (yr && Number.isFinite(vl)) {
-            historyMap.set(yr, vl);
-          }
+      const historyMap = new Map<string, number>();
+      for (let i = 0; i < ind.historical_years.length; i++) {
+        const yr = String(ind.historical_years[i] || '').trim();
+        const vl = Number(ind.historical_values[i]);
+        if (yr && Number.isFinite(vl)) {
+          historyMap.set(yr, vl);
         }
-        // Ensure existing headline year/value is preserved in map if missing from historical array
-        const curHeadVal = parseFloat(ind.value);
-        if (/^\d{4}$/.test(ind.year) && !Number.isNaN(curHeadVal) && !historyMap.has(ind.year)) {
-          historyMap.set(ind.year, curHeadVal);
+      }
+      const curHeadVal = parseFloat(ind.value);
+      if (
+        /^\d{4}$/.test(ind.year) &&
+        !Number.isNaN(curHeadVal) &&
+        !historyMap.has(ind.year)
+      ) {
+        historyMap.set(ind.year, curHeadVal);
+      }
+
+      Object.entries(regYearUpdates).forEach(([yr, val]) => {
+        historyMap.set(yr, Number(val.toFixed(2)));
+      });
+
+      const sortedEntries = Array.from(historyMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .slice(-10);
+
+      const nextHistYears = sortedEntries.map(([yr]) => yr);
+      const nextHistValues = sortedEntries.map(([, val]) => val);
+
+      const latestYr = nextHistYears[nextHistYears.length - 1] || ind.year;
+      const latestVal = nextHistValues[nextHistValues.length - 1];
+      const prevVal =
+        nextHistValues.length >= 2
+          ? nextHistValues[nextHistValues.length - 2]
+          : null;
+
+      let nextDeltaPt = ind.changes_in_point;
+      let nextDeltaPct = ind.changes_in_percent;
+      if (prevVal !== null) {
+        const diff = latestVal - prevVal;
+        nextDeltaPt = diff.toFixed(2);
+        if (prevVal !== 0) {
+          nextDeltaPct = ((diff / Math.abs(prevVal)) * 100).toFixed(2);
+        } else {
+          nextDeltaPct = '0.00';
         }
+      } else if (updatedRegionDeltas[ind.region_code] !== undefined) {
+        nextDeltaPt = updatedRegionDeltas[ind.region_code].toFixed(2);
+      }
 
-        // Apply ONLY the selected per-year replacements/additions for this region
-        Object.entries(regYearUpdates).forEach(([yr, val]) => {
-          historyMap.set(yr, Number(val.toFixed(2)));
-        });
+      const updatedInd: StrategicIndicator = {
+        ...ind,
+        value: latestVal.toFixed(2),
+        year: latestYr,
+        changes_in_point: nextDeltaPt,
+        changes_in_percent: nextDeltaPct,
+        notes: (sourceNote || ind.notes).slice(0, 500),
+        release_date:
+          latestYr === targetYear && releaseDate
+            ? releaseDate
+            : `${latestYr}-12-01`,
+        historical_years: nextHistYears,
+        historical_values: nextHistValues,
+      };
+      matchedToPersist.push(updatedInd);
+      return updatedInd;
+    });
 
-        // Sort chronologically and keep latest 10 years (matching Supabase schema constraint)
-        const sortedEntries = Array.from(historyMap.entries())
-          .sort((a, b) => a[0].localeCompare(b[0]))
-          .slice(-10);
-
-        const nextHistYears = sortedEntries.map(([yr]) => yr);
-        const nextHistValues = sortedEntries.map(([, val]) => val);
-
-        // Headline card always displays the latest year in the series (never regresses to older year when editing past year!)
-        const latestYr = nextHistYears[nextHistYears.length - 1] || ind.year;
-        const latestVal = nextHistValues[nextHistValues.length - 1];
-        const prevVal =
-          nextHistValues.length >= 2 ? nextHistValues[nextHistValues.length - 2] : null;
-
-        let nextDeltaPt = ind.changes_in_point;
-        let nextDeltaPct = ind.changes_in_percent;
-        if (prevVal !== null) {
-          const diff = latestVal - prevVal;
-          nextDeltaPt = diff.toFixed(2);
-          if (prevVal !== 0) {
-            nextDeltaPct = ((diff / Math.abs(prevVal)) * 100).toFixed(2);
-          } else {
-            nextDeltaPct = '0.00';
-          }
-        } else if (updatedRegionDeltas[ind.region_code] !== undefined) {
-          nextDeltaPt = updatedRegionDeltas[ind.region_code].toFixed(2);
-        }
-
-        const updatedInd: StrategicIndicator = {
-          ...ind,
-          value: latestVal.toFixed(2),
-          year: latestYr,
-          changes_in_point: nextDeltaPt,
-          changes_in_percent: nextDeltaPct,
-          notes: (sourceNote || ind.notes).slice(0, 500),
-          release_date:
-            latestYr === targetYear && releaseDate ? releaseDate : `${latestYr}-12-01`,
-          historical_years: nextHistYears,
-          historical_values: nextHistValues,
-        };
-        matchedToPersist.push(updatedInd);
-        return updatedInd;
-      })
-    );
+    setIndicators(nextIndicators);
 
     if (user && isAdmin && matchedToPersist.length > 0) {
+      let cloudSavedCount = 0;
+      let firstError = '';
       for (const ind of matchedToPersist) {
-        await handleSaveIndicator(ind, false);
+        const res = await handleSaveIndicator(ind, false);
+        if (res.ok && res.savedToCloud) {
+          cloudSavedCount += 1;
+        } else if (!res.ok && !firstError) {
+          firstError = res.message;
+        }
+      }
+      if (cloudSavedCount > 0) {
+        showToast(
+          `${cloudSavedCount} indikator utama tersimpan permanen ke Supabase & matriks lintas wilayah diperbarui.`
+        );
+      } else if (firstError) {
+        showToast(firstError);
       }
     } else {
-      showToast('Data per-tahun hasil verifikasi berhasil diterapkan ke grafik & database.');
+      showToast(
+        'Matriks perbandingan & kanvas wilayah diperbarui dengan data hasil verifikasi BPS.'
+      );
     }
   };
 
@@ -1036,23 +1157,85 @@ function BlindspotDashboard() {
     showToast('Matriks perbandingan wilayah dikembalikan ke baseline resmi BPS.');
   };
 
-  const handleDeleteIndicator = async (indicatorId: string) => {
-    if (!user || !isAdmin) return;
-    try {
-      if (supabase && isSupabaseConfigured) {
-        const { error } = await supabase
-          .from('indicators')
-          .delete()
-          .eq('id', indicatorId);
-        if (error) throw error;
+  const handleDeleteIndicator = async (
+    indicatorId: string
+  ): Promise<AdminPersistResult> => {
+    const targetInd =
+      indicators.find((i) => i.id === indicatorId) ||
+      INITIAL_INDICATORS.find((i) => i.id === indicatorId);
+
+    if (supabase && isSupabaseConfigured) {
+      if (!user || !isAdmin) {
+        const msg = 'Hanya Admin Supabase terverifikasi yang dapat menghapus indikator.';
+        showToast(msg);
+        return { ok: false, savedToCloud: false, message: msg };
       }
-      setDeletedIds((prev) => ({ ...prev, [indicatorId]: true }));
-      setIndicators((prev) => prev.filter((i) => i.id !== indicatorId));
-      showToast('Indikator dihapus.');
-    } catch (error: any) {
-      console.error('Supabase indicator delete error:', error);
-      showToast(`Gagal menghapus indikator: ${error?.message || 'akses ditolak.'}`);
+
+      try {
+        if (DEFAULT_INDICATOR_IDS.has(indicatorId) && targetInd) {
+          // Built-in indicator: persist soft-delete tombstone in Supabase so INITIAL_INDICATORS NEVER resurrects it on refresh!
+          const dbRow = {
+            ...mapIndicatorToDb(targetInd, user.id),
+            is_show: false,
+            is_public: true,
+            default_theme: DELETED_INDICATOR_MARKER,
+          };
+          const { error } = await supabase
+            .from('indicators')
+            .upsert(dbRow, {
+              onConflict: 'id',
+            });
+          if (error) throw error;
+        } else {
+          // Custom admin-created indicator: hard delete row from Supabase
+          const { error } = await supabase
+            .from('indicators')
+            .delete()
+            .eq('id', indicatorId);
+          if (error) throw error;
+        }
+
+        setDeletedIds((prev) => ({ ...prev, [indicatorId]: true }));
+        setIndicators((prev) => prev.filter((i) => i.id !== indicatorId));
+        const msg = `Indikator "${targetInd?.name || indicatorId}" dihapus permanen dari Supabase.`;
+        showToast(msg);
+        return { ok: true, savedToCloud: true, message: msg };
+      } catch (error: any) {
+        console.error('Supabase indicator delete error:', error);
+        const msg = `Gagal menghapus indikator: ${error?.message || 'akses ditolak RLS.'}`;
+        showToast(msg);
+        return { ok: false, savedToCloud: false, message: msg };
+      }
     }
+
+    // Local preview fallback
+    setDeletedIds((prev) => {
+      const next = { ...prev, [indicatorId]: true };
+      try {
+        window.localStorage.setItem(
+          LOCAL_DELETED_INDICATORS_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setIndicators((prev) => {
+      const next = prev.filter((i) => i.id !== indicatorId);
+      try {
+        window.localStorage.setItem(
+          LOCAL_INDICATORS_STORAGE_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    const localMsg = `Indikator "${targetInd?.name || indicatorId}" dihapus (mode lokal).`;
+    showToast(localMsg);
+    return { ok: true, savedToCloud: false, message: localMsg };
   };
 
   const handleSaveArticle = async (
@@ -1094,17 +1277,33 @@ function BlindspotDashboard() {
 
   const handleDeleteArticle = async (articleId: string) => {
     if (!user || !isAdmin) return;
+    const targetArt =
+      articles.find((a) => a.id === articleId) ||
+      INITIAL_ARTICLES.find((a) => a.id === articleId);
     try {
       if (supabase && isSupabaseConfigured) {
-        const { error } = await supabase
-          .from('articles')
-          .delete()
-          .eq('id', articleId);
-        if (error) throw error;
+        if (DEFAULT_ARTICLE_IDS.has(articleId) && targetArt) {
+          const tombstone: DataJournalismArticle = {
+            ...targetArt,
+            kicker: DELETED_ARTICLE_MARKER,
+            is_featured: false,
+            isPublic: true,
+          };
+          const { error } = await supabase
+            .from('articles')
+            .upsert(mapArticleToDb(tombstone, user.id), { onConflict: 'id' });
+          if (error) throw error;
+        } else {
+          const { error } = await supabase
+            .from('articles')
+            .delete()
+            .eq('id', articleId);
+          if (error) throw error;
+        }
       }
       setDeletedArticleIds((prev) => ({ ...prev, [articleId]: true }));
       setArticles((prev) => prev.filter((a) => a.id !== articleId));
-      showToast('Artikel dihapus.');
+      showToast('Artikel dihapus permanen.');
     } catch (error: any) {
       console.error('Supabase article delete error:', error);
       showToast(`Gagal menghapus artikel: ${error?.message || 'akses ditolak.'}`);
@@ -1697,6 +1896,17 @@ function BlindspotDashboard() {
             onOpenAdminScraper={(statId) => {
               openAdminWorkspace('scrape', { scrapeStatId: statId });
             }}
+          />
+        )}
+
+        {activeView === 'canvas' && (
+          <RegionalTrajectoryCanvasSection
+            indicators={indicators}
+            benchmarkMetrics={benchmarkMetrics}
+            brandName={brandConfig.brand_name}
+            subBrand={brandConfig.sub_brand}
+            isDarkMode={isDarkMode}
+            onShowToast={showToast}
           />
         )}
 

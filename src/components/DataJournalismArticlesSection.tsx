@@ -285,13 +285,14 @@ export const DataJournalismArticlesSection: React.FC<
           0. AUTO-SCROLLING EDITORIAL RUNNING NEWS TICKER (MARQUEE)
          ===================================================================== */}
       {marqueeItems.length > 0 && (
-        <div className="no-print bg-[#141414] dark:bg-[#0F172A] border border-neutral-800 dark:border-slate-800 rounded-2xl overflow-hidden shadow-[0_6px_20px_-6px_rgba(15,23,42,0.28)] flex items-stretch">
-          <div className="shrink-0 bg-[#B80000] text-white px-3.5 sm:px-4 py-2.5 flex items-center gap-2 z-10 shadow-[4px_0_16px_rgba(0,0,0,0.3)]">
-            <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
-            <span className="text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap">
-              Sorotan Berita
-            </span>
-          </div>
+        <div className="no-print sticky top-[62px] md:top-[106px] z-30 -mx-1 px-1 pt-1 pb-1">
+          <div className="bg-[#141414]/95 dark:bg-[#0F172A]/95 backdrop-blur-md border border-neutral-800 dark:border-slate-700/90 rounded-2xl overflow-hidden shadow-[0_8px_24px_-6px_rgba(15,23,42,0.35)] flex items-stretch">
+            <div className="shrink-0 bg-[#B80000] text-white px-3.5 sm:px-4 py-2.5 flex items-center gap-2 z-10 shadow-[4px_0_16px_rgba(0,0,0,0.3)]">
+              <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
+              <span className="text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+                Sorotan Berita
+              </span>
+            </div>
 
           <div className="blindspot-marquee-wrapper relative flex-1 overflow-hidden flex items-center py-2.5">
             <div className="blindspot-marquee-track items-center">
@@ -331,6 +332,7 @@ export const DataJournalismArticlesSection: React.FC<
                   </button>
                 );
               })}
+            </div>
             </div>
           </div>
         </div>

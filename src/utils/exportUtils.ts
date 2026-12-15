@@ -2474,6 +2474,587 @@ export function downloadArticlePng(params: {
   link.click();
 }
 
+export interface MultiRegionCanvasExportSeries {
+  code: string;
+  shortName: string;
+  fullName: string;
+  level: string;
+  hex: string;
+  isPrimary?: boolean;
+  /** Value per year aligned with `years` array (null if unavailable for that year) */
+  values: (number | null)[];
+}
+
+/**
+ * High-Resolution (2x HiDPI) PNG Export for Kanvas Wilayah (Multi-Region / Multi-Level Trajectory Canvas)
+ * Matches publication quality of single Kapuas Hulu card export and supports Light/Dark mode + optional AI Analysis.
+ */
+export function downloadMultiRegionCanvasPng(params: {
+  indicatorTitle: string;
+  unit: string;
+  decimals: number;
+  directionSemantics: 'higher_is_better' | 'lower_is_better';
+  years: string[];
+  activeYearIdx: number;
+  series: MultiRegionCanvasExportSeries[];
+  sourceNote: string;
+  releaseDate?: string;
+  brandName?: string;
+  subBrand?: string;
+  isDarkMode?: boolean;
+  includeAiAnalysis?: boolean;
+  aiAnalysis?: AiChartAnalysisResult | null;
+}): void {
+  const {
+    indicatorTitle,
+    unit,
+    decimals,
+    directionSemantics,
+    years,
+    activeYearIdx,
+    series,
+    sourceNote,
+    releaseDate,
+    brandName = 'BLINDSPOT',
+    subBrand = "Revealing the facts you didn't see coming.",
+  } = params;
+
+  if (years.length === 0 || series.length === 0) return;
+
+  const isDark = resolveIsDark(params.isDarkMode);
+  const pal = getExportPalette(isDark);
+  const ai = params.includeAiAnalysis && params.aiAnalysis ? params.aiAnalysis : null;
+
+  const clampedIdx = Math.max(0, Math.min(activeYearIdx, years.length - 1));
+  const activeYear = years[clampedIdx] || years[years.length - 1];
+  const visibleYears = years.slice(0, clampedIdx + 1);
+  const yearRangeLabel =
+    years.length > 1 ? `${years[0]}–${activeYear}` : activeYear;
+
+  const fmtVal = (v: number) => v.toFixed(decimals).replace('.', ',');
+
+  // Build ranked snapshot at activeYear (fallback to latest value <= activeYear)
+  const rankedRows = series
+    .map((s) => {
+      let valAtActive: number | null = s.values[clampedIdx] ?? null;
+      let yearUsed = activeYear;
+      let prevVal: number | null = null;
+      let usedIdx = clampedIdx;
+      if (valAtActive === null) {
+        for (let i = clampedIdx - 1; i >= 0; i--) {
+          if (s.values[i] !== null) {
+            valAtActive = s.values[i];
+            yearUsed = years[i];
+            usedIdx = i;
+            break;
+          }
+        }
+      }
+      if (valAtActive !== null) {
+        for (let i = usedIdx - 1; i >= 0; i--) {
+          if (s.values[i] !== null) {
+            prevVal = s.values[i];
+            break;
+          }
+        }
+      }
+      const delta =
+        valAtActive !== null && prevVal !== null ? valAtActive - prevVal : null;
+      return {
+        ...s,
+        valAtActive,
+        yearUsed,
+        delta,
+      };
+    })
+    .filter((r) => r.valAtActive !== null)
+    .sort((a, b) => {
+      const av = a.valAtActive as number;
+      const bv = b.valAtActive as number;
+      return directionSemantics === 'lower_is_better' ? av - bv : bv - av;
+    });
+
+  const logicalW = 1260;
+  const cardX = 36;
+  const cardY = 28;
+  const cardW = logicalW - 72;
+  const padX = cardX + 44;
+  const contentW = cardW - 88;
+
+  // Measure dynamic heights
+  const legendRows = Math.max(1, Math.ceil(series.length / 4));
+  const legendH = legendRows * 30 + 10;
+  const chartBoxH = 420;
+  const tableCols = rankedRows.length <= 4 ? Math.max(1, rankedRows.length) : 4;
+  const tableRowsCount = Math.ceil(Math.min(rankedRows.length, 16) / tableCols);
+  const rankCardH = 82;
+  const rankGap = 12;
+  const rankSectionH =
+    tableRowsCount > 0
+      ? 36 + tableRowsCount * rankCardH + (tableRowsCount - 1) * rankGap
+      : 0;
+
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d');
+  const aiLayout = ai && mctx ? measureAiAnalysisLayout(mctx, ai, contentW) : null;
+
+  const footerH = 86;
+  const logicalH =
+    cardY * 2 +
+    136 +
+    legendH +
+    chartBoxH +
+    28 +
+    rankSectionH +
+    (aiLayout ? aiLayout.totalH + 36 : 0) +
+    footerH;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = logicalW * HD_SCALE;
+  canvas.height = logicalH * HD_SCALE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.scale(HD_SCALE, HD_SCALE);
+
+  // Backdrop
+  ctx.fillStyle = pal.backdrop;
+  ctx.fillRect(0, 0, logicalW, logicalH);
+
+  const cardH = logicalH - cardY * 2;
+
+  // Elevation shadow + main card
+  drawRoundedRect(ctx, cardX, cardY + 6, cardW, cardH, 28);
+  ctx.fillStyle = pal.shadow;
+  ctx.fill();
+
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = pal.cardBg;
+  ctx.fill();
+  ctx.strokeStyle = pal.cardBorder;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Top tricolor editorial stripe (Kapuas Hulu Sky + Kalbar Amber + Nasional Red)
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.clip();
+  ctx.fillStyle = '#0284C7';
+  ctx.fillRect(cardX, cardY, cardW * 0.55, 9);
+  ctx.fillStyle = '#D97706';
+  ctx.fillRect(cardX + cardW * 0.55, cardY, cardW * 0.25, 9);
+  ctx.fillStyle = '#B80000';
+  ctx.fillRect(cardX + cardW * 0.8, cardY, cardW * 0.2, 9);
+  ctx.restore();
+
+  // Header & Brand
+  ctx.fillStyle = pal.accentText;
+  ctx.font = '800 13px "Montserrat", sans-serif';
+  ctx.fillText(
+    `KANVAS DINAMIKA LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
+    padX,
+    cardY + 46
+  );
+
+  const brandLogoX = logicalW - cardX - 224;
+  const brandTextX = drawBlindspotLogo(ctx, brandLogoX, cardY + 26, 26);
+  ctx.fillStyle = pal.inkPrimary;
+  ctx.font = '800 17px "Montserrat", sans-serif';
+  ctx.fillText(brandName, brandTextX, cardY + 45);
+
+  ctx.fillStyle = pal.inkPrimary;
+  ctx.font = '800 25px "Montserrat", sans-serif';
+  const titleLines = splitWrappedLines(ctx, indicatorTitle, contentW - 220, 1);
+  ctx.fillText(titleLines[0] || indicatorTitle, padX, cardY + 84);
+
+  ctx.fillStyle = pal.inkMuted;
+  ctx.font = '600 13.5px "Montserrat", sans-serif';
+  const directionText =
+    directionSemantics === 'lower_is_better'
+      ? 'Semakin rendah semakin baik'
+      : 'Semakin tinggi semakin baik';
+  ctx.fillText(
+    `Rentang Grafik ${yearRangeLabel} · Tahun Sorotan ${activeYear} · Satuan: ${unit} · ${directionText}`,
+    padX,
+    cardY + 112
+  );
+
+  // Legend pills row
+  let curY = cardY + 132;
+  const legColW = Math.floor(contentW / 4);
+  series.forEach((s, idx) => {
+    const row = Math.floor(idx / 4);
+    const col = idx % 4;
+    const lx = padX + col * legColW;
+    const ly = curY + row * 30;
+
+    ctx.beginPath();
+    ctx.arc(lx + 7, ly + 9, s.isPrimary ? 6 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = s.hex;
+    ctx.fill();
+
+    ctx.fillStyle = s.isPrimary ? pal.inkPrimary : pal.inkSecondary;
+    ctx.font = `${s.isPrimary ? '800' : '700'} 12.5px "Montserrat", sans-serif`;
+    const labelText = `${s.shortName} (${s.level})`;
+    ctx.fillText(
+      splitWrappedLines(ctx, labelText, legColW - 26, 1)[0] || labelText,
+      lx + 20,
+      ly + 13
+    );
+  });
+
+  curY += legendH + 6;
+
+  // Chart Box
+  const chartBoxX = padX;
+  const chartBoxY = curY;
+  const chartBoxW = contentW;
+
+  drawRoundedRect(ctx, chartBoxX, chartBoxY, chartBoxW, chartBoxH, 22);
+  ctx.fillStyle = pal.chartBg;
+  ctx.fill();
+  ctx.strokeStyle = pal.chartBorder;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Compute Y range across ALL years of selected series so scale stays stable
+  const allVals: number[] = [];
+  series.forEach((s) => {
+    s.values.forEach((v) => {
+      if (typeof v === 'number' && Number.isFinite(v)) allVals.push(v);
+    });
+  });
+  const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
+  const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
+  const rawSpan = rawMax - rawMin || 1;
+  const minYVal = rawMin - rawSpan * 0.14;
+  const maxYVal = rawMax + rawSpan * 0.16;
+  const spanY = maxYVal - minYVal || 1;
+
+  const plotL = chartBoxX + 76;
+  const plotR = chartBoxX + chartBoxW - 154;
+  const plotT = chartBoxY + 40;
+  const plotB = chartBoxY + chartBoxH - 54;
+  const plotW = plotR - plotL;
+  const plotH = plotB - plotT;
+
+  const getX = (idx: number) =>
+    years.length > 1 ? plotL + (idx / (years.length - 1)) * plotW : plotL + plotW / 2;
+  const getY = (val: number) => plotB - ((val - minYVal) / spanY) * plotH;
+
+  // Horizontal grid lines + Y ticks
+  [0, 0.25, 0.5, 0.75, 1].forEach((ratio) => {
+    const yPos = plotB - ratio * plotH;
+    const tickVal = minYVal + ratio * spanY;
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(plotL, yPos);
+    ctx.lineTo(plotR, yPos);
+    ctx.strokeStyle = pal.gridLine;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = pal.inkMuted;
+    ctx.font = '700 12px "Montserrat", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(fmtVal(tickVal), plotL - 12, yPos + 4);
+  });
+  ctx.textAlign = 'left';
+
+  // Vertical active-year highlight line
+  const activeX = getX(clampedIdx);
+  ctx.save();
+  ctx.beginPath();
+  ctx.setLineDash([5, 5]);
+  ctx.moveTo(activeX, plotT - 10);
+  ctx.lineTo(activeX, plotB);
+  ctx.strokeStyle = pal.accentText;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+
+  // X-axis year labels
+  years.forEach((yr, idx) => {
+    const xPos = getX(idx);
+    const isAct = idx === clampedIdx;
+    const isDimmed = idx > clampedIdx;
+    if (isAct) {
+      drawRoundedRect(ctx, xPos - 26, plotB + 12, 52, 24, 8);
+      ctx.fillStyle = pal.accent;
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 12px "Montserrat", sans-serif';
+    } else {
+      ctx.fillStyle = isDimmed ? pal.gridLine : pal.inkMuted;
+      ctx.font = '700 12px "Montserrat", sans-serif';
+    }
+    ctx.textAlign = 'center';
+    ctx.fillText(yr, xPos, plotB + 28);
+  });
+  ctx.textAlign = 'left';
+
+  // Draw curves (non-primary first, primary Kapuas Hulu last on top!)
+  const orderedSeries = [
+    ...series.filter((s) => !s.isPrimary),
+    ...series.filter((s) => s.isPrimary),
+  ];
+
+  interface EndLabelItem {
+    y: number;
+    targetY: number;
+    x: number;
+    label: string;
+    hex: string;
+    isPrimary: boolean;
+  }
+  const endLabels: EndLabelItem[] = [];
+
+  orderedSeries.forEach((s) => {
+    const pts: { x: number; y: number; val: number; idx: number }[] = [];
+    for (let i = 0; i <= clampedIdx; i++) {
+      const v = s.values[i];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        pts.push({ x: getX(i), y: getY(v), val: v, idx: i });
+      }
+    }
+    if (pts.length === 0) return;
+
+    // Area under primary region
+    if (s.isPrimary && pts.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        ctx.bezierCurveTo(
+          p0.x + (p1.x - p0.x) * 0.45,
+          p0.y,
+          p0.x + (p1.x - p0.x) * 0.55,
+          p1.y,
+          p1.x,
+          p1.y
+        );
+      }
+      ctx.lineTo(pts[pts.length - 1].x, plotB);
+      ctx.lineTo(pts[0].x, plotB);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, plotT, 0, plotB);
+      grad.addColorStop(0, isDark ? 'rgba(56, 189, 248, 0.24)' : 'rgba(2, 132, 199, 0.18)');
+      grad.addColorStop(1, 'rgba(2, 132, 199, 0.01)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Smooth curve
+    if (pts.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        ctx.bezierCurveTo(
+          p0.x + (p1.x - p0.x) * 0.45,
+          p0.y,
+          p0.x + (p1.x - p0.x) * 0.55,
+          p1.y,
+          p1.x,
+          p1.y
+        );
+      }
+      ctx.strokeStyle = s.hex;
+      ctx.lineWidth = s.isPrimary ? 4.2 : 2.8;
+      if (s.code === '0000') {
+        ctx.setLineDash([7, 4]);
+      }
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Data point dots
+    pts.forEach((pt, pIdx) => {
+      const isLast = pIdx === pts.length - 1;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, isLast ? (s.isPrimary ? 6.5 : 5.2) : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = isLast ? s.hex : pal.cardBg;
+      ctx.fill();
+      ctx.strokeStyle = isLast ? pal.cardBg : s.hex;
+      ctx.lineWidth = isLast ? 2.4 : 2;
+      ctx.stroke();
+    });
+
+    const lastPt = pts[pts.length - 1];
+    endLabels.push({
+      y: lastPt.y,
+      targetY: lastPt.y,
+      x: lastPt.x,
+      label: `${s.shortName} ${fmtVal(lastPt.val)}`,
+      hex: s.hex,
+      isPrimary: Boolean(s.isPrimary),
+    });
+  });
+
+  // De-overlap right-hand end labels neatly
+  endLabels.sort((a, b) => a.targetY - b.targetY);
+  const minLabelGap = 20;
+  for (let i = 1; i < endLabels.length; i++) {
+    if (endLabels[i].y - endLabels[i - 1].y < minLabelGap) {
+      endLabels[i].y = endLabels[i - 1].y + minLabelGap;
+    }
+  }
+  const maxAllowedY = plotB - 6;
+  for (let i = endLabels.length - 1; i >= 0; i--) {
+    if (endLabels[i].y > maxAllowedY) {
+      endLabels[i].y = maxAllowedY;
+    }
+    if (i > 0 && endLabels[i].y - endLabels[i - 1].y < minLabelGap) {
+      endLabels[i - 1].y = endLabels[i].y - minLabelGap;
+    }
+  }
+
+  endLabels.forEach((lbl) => {
+    const pillX = plotR + 14;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(lbl.x + 7, lbl.targetY);
+    ctx.lineTo(pillX - 4, lbl.y);
+    ctx.strokeStyle = lbl.hex;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = lbl.hex;
+    ctx.font = `${lbl.isPrimary ? '800' : '700'} 11.5px "Montserrat", sans-serif`;
+    ctx.fillText(lbl.label, pillX, lbl.y + 4);
+  });
+
+  // Watermark year badge top-right inside chart box
+  drawRoundedRect(ctx, chartBoxX + chartBoxW - 144, chartBoxY + 14, 128, 34, 10);
+  ctx.fillStyle = pal.accentSoftBg;
+  ctx.fill();
+  ctx.strokeStyle = pal.accentSoftBorder;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = pal.accentText;
+  ctx.font = '800 13px "Montserrat", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`TAHUN ${activeYear}`, chartBoxX + chartBoxW - 80, chartBoxY + 35);
+  ctx.textAlign = 'left';
+
+  curY += chartBoxH + 26;
+
+  // Ranked Comparison Cards at Active Year
+  if (rankedRows.length > 0) {
+    ctx.fillStyle = pal.inkPrimary;
+    ctx.font = '800 14px "Montserrat", sans-serif';
+    ctx.fillText(
+      `PERINGKAT CAPAIAN WILAYAH DIPILIH (TAHUN ${activeYear}${
+        visibleYears.length > 1 ? ` · RENTANG ${yearRangeLabel}` : ''
+      })`,
+      padX,
+      curY + 16
+    );
+    curY += 32;
+
+    const colW = (contentW - rankGap * (tableCols - 1)) / tableCols;
+    rankedRows.slice(0, 16).forEach((row, idx) => {
+      const r = Math.floor(idx / tableCols);
+      const c = idx % tableCols;
+      const rx = padX + c * (colW + rankGap);
+      const ry = curY + r * (rankCardH + rankGap);
+
+      drawRoundedRect(ctx, rx, ry, colW, rankCardH, 14);
+      ctx.fillStyle = row.isPrimary ? pal.accentSoftBg : pal.subCardBg;
+      ctx.fill();
+      ctx.strokeStyle = row.isPrimary ? pal.accentSoftBorder : pal.subCardBorder;
+      ctx.lineWidth = row.isPrimary ? 1.8 : 1.1;
+      ctx.stroke();
+
+      // Left color stripe
+      ctx.fillStyle = row.hex;
+      drawRoundedRect(ctx, rx + 10, ry + 14, 4, rankCardH - 28, 2);
+      ctx.fill();
+
+      ctx.fillStyle = pal.inkMuted;
+      ctx.font = '700 10.5px "Montserrat", sans-serif';
+      ctx.fillText(`#${idx + 1} · ${row.level.toUpperCase()}`, rx + 22, ry + 24);
+
+      ctx.fillStyle = pal.inkPrimary;
+      ctx.font = '800 13px "Montserrat", sans-serif';
+      ctx.fillText(
+        splitWrappedLines(ctx, row.shortName, colW - 36, 1)[0] || row.shortName,
+        rx + 22,
+        ry + 44
+      );
+
+      ctx.fillStyle = row.isPrimary ? pal.accentText : pal.inkPrimary;
+      ctx.font = '800 18px "Montserrat", sans-serif';
+      const valStr = `${fmtVal(row.valAtActive as number)} ${unit}`;
+      ctx.fillText(valStr, rx + 22, ry + 68);
+
+      if (row.delta !== null) {
+        const sign = row.delta > 0 ? '+' : '';
+        const dText = `${sign}${fmtVal(row.delta)}`;
+        const connotation = evaluateChangeConnotation(
+          row.delta,
+          directionSemantics
+        );
+        ctx.fillStyle = connotation.isFavorable
+          ? pal.favText
+          : connotation.isUnfavorable
+          ? pal.unfavText
+          : pal.inkMuted;
+        ctx.font = '700 11px "Montserrat", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(dText, rx + colW - 14, ry + 67);
+        ctx.textAlign = 'left';
+      }
+    });
+
+    curY += tableRowsCount * rankCardH + (tableRowsCount - 1) * rankGap + 18;
+  }
+
+  // Optional AI Analysis Section
+  if (ai && aiLayout) {
+    drawAiAnalysisSection(ctx, aiLayout, pal, padX, curY + 8, contentW);
+  }
+
+  // Footer
+  ctx.fillStyle = pal.divider;
+  ctx.fillRect(padX, cardY + cardH - 68, contentW, 1);
+
+  ctx.fillStyle = pal.inkSecondary;
+  ctx.font = '600 12px "Montserrat", sans-serif';
+  const cleanSource = (sourceNote || 'Publikasi Resmi BPS').replace(/\s+/g, ' ').slice(0, 110);
+  ctx.fillText(
+    `Sumber: ${cleanSource}${releaseDate ? ` · Rilis ${formatIndonesianDate(releaseDate)}` : ''}`,
+    padX,
+    cardY + cardH - 42
+  );
+
+  ctx.fillStyle = pal.inkMuted;
+  ctx.font = '600 11.5px "Montserrat", sans-serif';
+  ctx.fillText(`${brandName} — ${subBrand}`, padX, cardY + cardH - 18);
+
+  const safeSlug = indicatorTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 42);
+  const link = document.createElement('a');
+  link.download = `Blindspot_KanvasWilayah_${safeSlug}_${activeYear}_${
+    isDark ? 'Dark' : 'Light'
+  }${ai ? '_AI' : ''}_HD.png`;
+  link.href = canvas.toDataURL('image/png', 1.0);
+  link.click();
+}
+
 export function exportIndicatorsToCsv(
   indicators: StrategicIndicator[],
   regionCode: string
