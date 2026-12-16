@@ -4,6 +4,8 @@ import {
   ArrowUpRight,
   CheckSquare,
   Download,
+  Eye,
+  EyeOff,
   FastForward,
   Info,
   Layers,
@@ -16,6 +18,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Tag,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -86,6 +89,7 @@ interface RightEdgeLabelItem {
   key: string;
   code: string;
   indicatorIndex: 1 | 2;
+  indicatorTag: string;
   rawY: number;
   y: number;
   hex: string;
@@ -98,6 +102,33 @@ interface RightEdgeLabelItem {
 }
 
 const CANVAS_SELECTED_REGIONS_KEY = 'blindspot_canvas_regions_v1';
+const CANVAS_SHORT_LABELS_KEY = 'blindspot_canvas_short_labels_v1';
+
+function deriveDefaultShortLabel(title: string, statId: string): string {
+  const t = `${title} ${statId}`.toLowerCase();
+  if (t.includes('garis kemiskinan') || t.includes('gk_')) return 'GK';
+  if (t.includes('(p0)') || t.includes('penduduk miskin')) return 'P0';
+  if (t.includes('(p1)') || t.includes('kedalaman kemiskinan')) return 'P1';
+  if (t.includes('(p2)') || t.includes('keparahan kemiskinan')) return 'P2';
+  if (t.includes('(tpt)') || t.includes('pengangguran terbuka')) return 'TPT';
+  if (t.includes('(tpak)') || t.includes('partisipasi angkatan')) return 'TPAK';
+  if (t.includes('(ipm)') || t.includes('pembangunan manusia')) return 'IPM';
+  if (t.includes('(uhh)') || t.includes('harapan hidup')) return 'UHH';
+  if (t.includes('(hls)') || t.includes('harapan lama sekolah')) return 'HLS';
+  if (t.includes('(rls)') || t.includes('rata-rata lama sekolah')) return 'RLS';
+  if (t.includes('pertumbuhan ekonomi') || t.includes('pdrb')) return 'PDRB';
+  if (t.includes('gini')) return 'Gini';
+  if (t.includes('inflasi')) return 'Inflasi';
+  if (t.includes('jumlah penduduk')) return 'Penduduk';
+
+  // Extract short acronym inside parentheses if present (e.g., "(IKP)")
+  const parenMatch = title.match(/\(([A-Za-z0-9\-]{2,8})\)/);
+  if (parenMatch) return parenMatch[1];
+
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 12);
+  return words.slice(0, 2).join(' ').slice(0, 12);
+}
 
 const LINE_STYLE_OPTIONS: {
   value: TrajectoryLineStyle;
@@ -340,6 +371,51 @@ export const RegionalTrajectoryCanvasSection: React.FC<
   const [lineStyle1, setLineStyle1] = useState<TrajectoryLineStyle>('solid');
   const [lineStyle2, setLineStyle2] = useState<TrajectoryLineStyle>('dashed');
 
+  // Custom short labels (aliases) per indicator persisted in localStorage
+  const [customShortLabels, setCustomShortLabels] = useState<
+    Record<string, string>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem(CANVAS_SHORT_LABELS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+
+  const updateCustomShortLabel = (statId: string, nextVal: string) => {
+    setCustomShortLabels((prev) => {
+      const copy = { ...prev };
+      const cleaned = nextVal.slice(0, 14);
+      if (cleaned.trim() === '') {
+        delete copy[statId];
+      } else {
+        copy[statId] = cleaned;
+      }
+      try {
+        window.localStorage.setItem(
+          CANVAS_SHORT_LABELS_KEY,
+          JSON.stringify(copy)
+        );
+      } catch {
+        // ignore
+      }
+      return copy;
+    });
+  };
+
+  // Quick in-canvas & fullscreen visibility toggles (without scrolling up!)
+  const [hiddenRegionCodes, setHiddenRegionCodes] = useState<string[]>([]);
+  const [showSeries1, setShowSeries1] = useState<boolean>(true);
+  const [showSeries2, setShowSeries2] = useState<boolean>(true);
+  const [showCovidBoundary, setShowCovidBoundary] = useState<boolean>(true);
+  const [showStageRegionPicker, setShowStageRegionPicker] =
+    useState<boolean>(false);
+
   const activeMetric = useMemo(
     () =>
       unifiedMetrics.find((m) => m.statistic_id === selectedStatId) ||
@@ -356,6 +432,22 @@ export const RegionalTrajectoryCanvasSection: React.FC<
   }, [unifiedMetrics, selectedStatId2, activeMetric]);
 
   const isDualMode = Boolean(activeMetric2);
+
+  const shortLabel1 = useMemo(() => {
+    if (!activeMetric) return 'Ind. 1';
+    const custom = customShortLabels[activeMetric.statistic_id]?.trim();
+    return custom || deriveDefaultShortLabel(activeMetric.title, activeMetric.statistic_id);
+  }, [activeMetric, customShortLabels]);
+
+  const shortLabel2 = useMemo(() => {
+    if (!activeMetric2) return 'Ind. 2';
+    const custom = customShortLabels[activeMetric2.statistic_id]?.trim();
+    return custom || deriveDefaultShortLabel(activeMetric2.title, activeMetric2.statistic_id);
+  }, [activeMetric2, customShortLabels]);
+
+  const hasCustomLabel1 = Boolean(
+    activeMetric && customShortLabels[activeMetric.statistic_id]?.trim()
+  );
 
   // Selected regions (persisted in localStorage)
   const [selectedRegionCodes, setSelectedRegionCodes] = useState<string[]>(
@@ -375,6 +467,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
   const persistRegions = (next: string[]) => {
     setSelectedRegionCodes(next);
+    setHiddenRegionCodes((prev) => prev.filter((c) => next.includes(c)));
     try {
       window.localStorage.setItem(
         CANVAS_SELECTED_REGIONS_KEY,
@@ -411,6 +504,13 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     return availableRegionsForMetric.slice(0, 3).map((r) => r.code);
   }, [selectedRegionCodes, availableRegionsForMetric]);
 
+  const visibleRegionCodes = useMemo(() => {
+    const shown = effectiveRegionCodes.filter(
+      (c) => !hiddenRegionCodes.includes(c)
+    );
+    return shown;
+  }, [effectiveRegionCodes, hiddenRegionCodes]);
+
   // Timeline years spanned by chosen regions across Indicator 1 (and Indicator 2 if active)
   const timelineYears = useMemo(() => {
     if (!activeMetric) return [];
@@ -438,7 +538,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     0.1
   );
   const [hoveredYearIdx, setHoveredYearIdx] = useState<number | null>(null);
-  const [showRegionDrawer, setShowRegionDrawer] = useState<boolean>(true);
+  const [showRegionDrawer, setShowRegionDrawer] = useState<boolean>(false);
   const [canvasAiAnalysis, setCanvasAiAnalysis] =
     useState<AiChartAnalysisResult | null>(null);
   const [includeAiInPng, setIncludeAiInPng] = useState<boolean>(false);
@@ -619,32 +719,6 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     setIsFallbackFullscreen(true);
   };
 
-  const handleAddSecondIndicator = () => {
-    if (!activeMetric) return;
-    const candidates = unifiedMetrics.filter(
-      (m) => m.statistic_id !== activeMetric.statistic_id
-    );
-    if (candidates.length === 0) {
-      onShowToast?.('Belum ada indikator kedua lain yang tersedia.');
-      return;
-    }
-    // Smart default: if Indicator 1 is Poverty (P0), pair with Garis Kemiskinan if available
-    const isPoverty1 =
-      activeMetric.title.toLowerCase().includes('miskin') ||
-      activeMetric.statistic_id.toLowerCase().includes('miskin');
-    const preferred =
-      (isPoverty1
-        ? candidates.find(
-            (m) =>
-              m.title.toLowerCase().includes('garis kemiskinan') ||
-              m.statistic_id.toLowerCase().includes('garis')
-          )
-        : null) || candidates[0];
-
-    setSelectedStatId2(preferred.statistic_id);
-    onShowToast?.(`Indikator ke-2 ditambahkan: ${preferred.title}`);
-  };
-
   const handleToggleRegion = (code: string) => {
     if (selectedRegionCodes.includes(code)) {
       if (selectedRegionCodes.length <= 1) {
@@ -655,6 +729,12 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     } else {
       persistRegions([...selectedRegionCodes, code]);
     }
+  };
+
+  const handleToggleRegionVisibility = (code: string) => {
+    setHiddenRegionCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
   };
 
   // STRICT DISCRETE STEP-FLOOR YEAR INDEX:
@@ -683,8 +763,13 @@ export const RegionalTrajectoryCanvasSection: React.FC<
   );
 
   const indicator2DropdownOptions: DropdownOption[] = useMemo(
-    () =>
-      unifiedMetrics
+    () => [
+      {
+        value: '',
+        label: 'Tidak ada (1 Indikator saja)',
+        sublabel: 'Hanya tampilkan Indikator Utama',
+      },
+      ...unifiedMetrics
         .filter((m) => m.statistic_id !== activeMetric?.statistic_id)
         .map((m) => {
           const regCount = Object.keys(m.yearlyByRegion).length;
@@ -696,24 +781,25 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             } (${m.unit})`,
           };
         }),
+    ],
     [unifiedMetrics, activeMetric?.statistic_id]
   );
 
-  // SVG layout geometry (dynamically expands for Dual Y-Axis when Indikator 2 is enabled)
-  const svgW = isDualMode ? 1180 : 1080;
-  const svgH = isDualMode ? 448 : 424;
+  // SVG layout geometry (dynamically expands for Dual Y-Axis + short indicator tags when Indikator 2 is enabled)
+  const svgW = isDualMode ? 1250 : 1100;
+  const svgH = isDualMode ? 458 : 434;
   const padL = isDualMode ? 72 : 66;
   const rightAxisW = isDualMode ? 78 : 0;
-  const padR = isDualMode ? rightAxisW + 312 : 290;
-  const padT = isDualMode ? 42 : 36;
+  const padR = isDualMode ? rightAxisW + 368 : 308;
+  const padT = isDualMode ? 50 : 44;
   const padB = 48;
   const plotW = svgW - padL - padR;
   const plotR = padL + plotW;
   const plotH = svgH - padT - padB;
 
   const seriesData = useMemo(() => {
-    if (!activeMetric) return [];
-    return effectiveRegionCodes.map((code) => {
+    if (!activeMetric || !showSeries1) return [];
+    return visibleRegionCodes.map((code) => {
       const regInfo = INITIAL_REGIONS.find((r) => r.code === code);
       const pal = REGION_COLOR_PALETTE[code] || {
         hex: '#64748B',
@@ -733,11 +819,11 @@ export const RegionalTrajectoryCanvasSection: React.FC<
         values,
       };
     });
-  }, [activeMetric, effectiveRegionCodes, timelineYears]);
+  }, [activeMetric, visibleRegionCodes, timelineYears, showSeries1]);
 
   const seriesData2 = useMemo(() => {
-    if (!activeMetric2) return [];
-    return effectiveRegionCodes.map((code) => {
+    if (!activeMetric2 || !showSeries2) return [];
+    return visibleRegionCodes.map((code) => {
       const regInfo = INITIAL_REGIONS.find((r) => r.code === code);
       const pal = REGION_COLOR_PALETTE[code] || {
         hex: '#64748B',
@@ -757,7 +843,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
         values,
       };
     });
-  }, [activeMetric2, effectiveRegionCodes, timelineYears]);
+  }, [activeMetric2, visibleRegionCodes, timelineYears, showSeries2]);
 
   // Global Y1 scale locked across all timelineYears
   const { minY, spanY } = useMemo(() => {
@@ -911,6 +997,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           key: `ind1-${it.code}`,
           code: it.code,
           indicatorIndex: 1,
+          indicatorTag: shortLabel1,
           rawY: it.head.y,
           y: it.head.y,
           hex: it.hex,
@@ -931,6 +1018,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             key: `ind2-${it.code}`,
             code: it.code,
             indicatorIndex: 2,
+            indicatorTag: shortLabel2,
             rawY: it.head.y,
             y: it.head.y,
             hex: it.hex,
@@ -983,7 +1071,61 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     lineStyle1,
     lineStyle2,
     isDualMode,
+    shortLabel1,
+    shortLabel2,
   ]);
+
+  // Compute COVID-19 structural break reference boundary on timelineYears
+  const covidBoundary = useMemo(() => {
+    if (timelineYears.length < 2) return null;
+    const nums = timelineYears.map((y) => parseInt(y, 10));
+    let lastPreIdx = -1;
+    let firstCovidIdx = -1;
+    let lastPandemicIdx = -1;
+    let firstPostIdx = -1;
+
+    nums.forEach((n, idx) => {
+      if (n <= 2019) lastPreIdx = idx;
+      if (n >= 2020 && firstCovidIdx === -1) firstCovidIdx = idx;
+      if (n >= 2020 && n <= 2021) lastPandemicIdx = idx;
+      if (n >= 2022 && firstPostIdx === -1) firstPostIdx = idx;
+    });
+
+    // Primary case: spans Pre-COVID (<=2019) to COVID/Post-COVID (>=2020)
+    if (lastPreIdx >= 0 && firstCovidIdx >= 0) {
+      const dividerX = (getX(lastPreIdx) + getX(firstCovidIdx)) / 2;
+      const bandEndX =
+        lastPandemicIdx >= 0 && firstPostIdx >= 0
+          ? (getX(lastPandemicIdx) + getX(firstPostIdx)) / 2
+          : lastPandemicIdx >= 0
+          ? getX(lastPandemicIdx)
+          : dividerX;
+      return {
+        dividerX,
+        bandStartX: dividerX,
+        bandEndX: Math.max(dividerX, bandEndX),
+        leftLabel: 'Pra-COVID',
+        rightLabel: 'COVID-19 & Pasca-COVID',
+        bandLabel: bandEndX > dividerX + 32 ? 'Era COVID-19' : '',
+      };
+    }
+
+    // Secondary case: starts in 2020/2021 and extends into Post-COVID (>=2022)
+    if (lastPandemicIdx >= 0 && firstPostIdx >= 0) {
+      const dividerX = (getX(lastPandemicIdx) + getX(firstPostIdx)) / 2;
+      return {
+        dividerX,
+        bandStartX: padL,
+        bandEndX: dividerX,
+        leftLabel: 'Era COVID-19',
+        rightLabel: 'Pasca-COVID',
+        bandLabel: '',
+      };
+    }
+
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timelineYears, padL, plotW]);
 
   // Live ranked breakdown at inspectedYearIdx (strict discrete values for Indikator 1 + optional Indikator 2)
   const rankedAtInspectedYear = useMemo(() => {
@@ -1138,6 +1280,13 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     activeMetric2 ? formatMetricNum(v, activeMetric2.decimals) : String(v);
 
   const handleDownloadPng = () => {
+    if (seriesData.length === 0 && seriesData2.length === 0) {
+      onShowToast?.(
+        'Tampilkan minimal 1 wilayah/garis di grafik sebelum mengekspor PNG.'
+      );
+      return;
+    }
+
     const exportSeries: MultiRegionCanvasExportSeries[] = seriesData.map((s) => ({
       code: s.code,
       shortName: s.shortName,
@@ -1152,6 +1301,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       activeMetric2 && seriesData2.length > 0
         ? {
             title: activeMetric2.title,
+            shortLabel: shortLabel2,
             unit: activeMetric2.unit,
             decimals: activeMetric2.decimals,
             directionSemantics: activeMetric2.direction_semantics,
@@ -1170,10 +1320,12 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
     downloadMultiRegionCanvasPng({
       indicatorTitle: activeMetric.title,
+      indicatorShortLabel1: shortLabel1,
       unit: activeMetric.unit,
       decimals: activeMetric.decimals,
       directionSemantics: activeMetric.direction_semantics,
       lineStyle1,
+      showCovidBoundary,
       years: timelineYears,
       activeYearIdx: inspectedYearIdx,
       series: exportSeries,
@@ -1276,10 +1428,10 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           </div>
         </div>
 
-        {/* Row 2: Dual Indicator Pickers & Line Style Controls */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-          {/* Indicator 1 Picker + Line Style */}
-          <div className="lg:col-span-6 space-y-1.5">
+        {/* Row 2: Dual Indicator Pickers, Line Styles & Custom Short Label Aliases */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Indicator 1 Picker + Line Style + Short Label Alias */}
+          <div className="lg:col-span-6 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
                 1. Indikator Utama {isDualMode ? '(Sumbu Y Kiri · ●)' : ''}
@@ -1308,63 +1460,145 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                 options={lineStyleDropdownOptions}
                 onChange={(val) => setLineStyle1(val as TrajectoryLineStyle)}
                 ariaLabel="Gaya Garis Indikator 1"
-                className="sm:w-[145px] shrink-0"
-                menuWidthClass="min-w-[150px]"
+                className="sm:w-[140px] shrink-0"
+                menuWidthClass="min-w-[148px]"
               />
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <Tag className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+              <span className="font-bold text-neutral-500 dark:text-slate-400 shrink-0">
+                Label Singkat 1:
+              </span>
+              <input
+                type="text"
+                maxLength={14}
+                value={customShortLabels[activeMetric.statistic_id] ?? ''}
+                onChange={(e) =>
+                  updateCustomShortLabel(
+                    activeMetric.statistic_id,
+                    e.target.value
+                  )
+                }
+                placeholder={`Otomatis: ${deriveDefaultShortLabel(
+                  activeMetric.title,
+                  activeMetric.statistic_id
+                )}`}
+                aria-label="Kustomisasi label singkat Indikator 1"
+                className="w-40 px-2.5 py-1 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/90 border border-neutral-200 dark:border-slate-700 text-xs font-bold text-[#141414] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0284C7]"
+              />
+              {hasCustomLabel1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateCustomShortLabel(activeMetric.statistic_id, '')
+                  }
+                  className="text-[10.5px] font-bold text-neutral-400 hover:text-rose-500 cursor-pointer"
+                  title="Kembalikan label default"
+                >
+                  Reset
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Optional Indicator 2 Picker + Line Style (Max 2 Indicators) */}
-          <div className="lg:col-span-6 space-y-1.5">
-            {!activeMetric2 ? (
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
-                  2. Indikator Pembanding (Opsional · Maks. 2)
-                </label>
+          {/* Optional Indicator 2 Clean Dropdown (Never Auto-Selects) + Line Style + Short Label */}
+          <div className="lg:col-span-6 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                  activeMetric2
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-neutral-500 dark:text-slate-400'
+                }`}
+              >
+                2. Indikator Pembanding{' '}
+                {activeMetric2
+                  ? '(Sumbu Y Kanan · ◆)'
+                  : '(Opsional · Dual Sumbu Y)'}
+              </label>
+              {activeMetric2 ? (
                 <button
                   type="button"
-                  onClick={handleAddSecondIndicator}
-                  disabled={unifiedMetrics.length < 2}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-neutral-300 dark:border-slate-700 hover:border-[#0284C7] dark:hover:border-sky-500 bg-[#F8FAFC] dark:bg-slate-900/60 text-xs font-extrabold text-neutral-700 dark:text-slate-200 hover:text-[#0284C7] dark:hover:text-sky-400 transition-colors cursor-pointer disabled:opacity-40"
+                  onClick={() => setSelectedStatId2(null)}
+                  className="inline-flex items-center gap-1 text-[11px] font-extrabold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Bandingkan Indikator ke-2 (Dual Sumbu Y)</span>
+                  <X className="w-3 h-3" />
+                  <span>Hapus Indikator 2</span>
                 </button>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                    2. Indikator Pembanding (Sumbu Y Kanan · ◆)
-                  </label>
+              ) : (
+                <span className="text-[10.5px] font-bold text-neutral-400 dark:text-slate-500">
+                  Maks. 2 indikator
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <CustomDropdown
+                value={activeMetric2 ? activeMetric2.statistic_id : ''}
+                options={indicator2DropdownOptions}
+                placeholder="Pilih indikator pembanding..."
+                onChange={(val) => {
+                  setSelectedStatId2(val ? val : null);
+                  if (val) setShowSeries2(true);
+                }}
+                ariaLabel="Pilih Indikator Pembanding ke-2"
+                icon={
+                  <TrendingUp
+                    className={`w-3.5 h-3.5 ${
+                      activeMetric2
+                        ? 'text-amber-600'
+                        : 'text-neutral-400 dark:text-slate-500'
+                    }`}
+                  />
+                }
+                className="flex-1 min-w-0"
+                menuWidthClass="w-full min-w-[280px]"
+              />
+              {activeMetric2 && (
+                <CustomDropdown
+                  value={lineStyle2}
+                  options={lineStyleDropdownOptions}
+                  onChange={(val) => setLineStyle2(val as TrajectoryLineStyle)}
+                  ariaLabel="Gaya Garis Indikator 2"
+                  className="sm:w-[140px] shrink-0"
+                  menuWidthClass="min-w-[148px]"
+                />
+              )}
+            </div>
+            {activeMetric2 && (
+              <div className="flex items-center gap-2 text-[11px]">
+                <Tag className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="font-bold text-neutral-500 dark:text-slate-400 shrink-0">
+                  Label Singkat 2:
+                </span>
+                <input
+                  type="text"
+                  maxLength={14}
+                  value={customShortLabels[activeMetric2.statistic_id] ?? ''}
+                  onChange={(e) =>
+                    updateCustomShortLabel(
+                      activeMetric2.statistic_id,
+                      e.target.value
+                    )
+                  }
+                  placeholder={`Otomatis: ${deriveDefaultShortLabel(
+                    activeMetric2.title,
+                    activeMetric2.statistic_id
+                  )}`}
+                  aria-label="Kustomisasi label singkat Indikator 2"
+                  className="w-40 px-2.5 py-1 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/90 border border-neutral-200 dark:border-slate-700 text-xs font-bold text-[#141414] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                />
+                {customShortLabels[activeMetric2.statistic_id]?.trim() && (
                   <button
                     type="button"
-                    onClick={() => setSelectedStatId2(null)}
-                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    onClick={() =>
+                      updateCustomShortLabel(activeMetric2.statistic_id, '')
+                    }
+                    className="text-[10.5px] font-bold text-neutral-400 hover:text-rose-500 cursor-pointer"
+                    title="Kembalikan label default"
                   >
-                    <X className="w-3 h-3" />
-                    <span>Hapus Indikator 2</span>
+                    Reset
                   </button>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <CustomDropdown
-                    value={activeMetric2.statistic_id}
-                    options={indicator2DropdownOptions}
-                    onChange={(val) => setSelectedStatId2(val)}
-                    ariaLabel="Pilih Indikator Pembanding ke-2"
-                    icon={<TrendingUp className="w-3.5 h-3.5 text-amber-600" />}
-                    className="flex-1 min-w-0"
-                    menuWidthClass="w-full min-w-[280px]"
-                  />
-                  <CustomDropdown
-                    value={lineStyle2}
-                    options={lineStyleDropdownOptions}
-                    onChange={(val) => setLineStyle2(val as TrajectoryLineStyle)}
-                    ariaLabel="Gaya Garis Indikator 2"
-                    className="sm:w-[145px] shrink-0"
-                    menuWidthClass="min-w-[150px]"
-                  />
-                </div>
+                )}
               </div>
             )}
           </div>
@@ -1603,7 +1837,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     <circle cx="15" cy="6" r="3" fill="#0284C7" />
                   </svg>
                   <span>
-                    Indikator 1 (Y Kiri): {activeMetric.title} ({activeMetric.unit})
+                    ({shortLabel1}) {activeMetric.title} · Y Kiri ({activeMetric.unit})
                   </span>
                 </div>
                 <div className="inline-flex items-center gap-2 text-amber-800 dark:text-amber-300">
@@ -1620,7 +1854,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     <polygon points={diamondPoints(15, 6, 3.6)} fill="#D97706" />
                   </svg>
                   <span>
-                    Indikator 2 (Y Kanan): {activeMetric2.title} ({activeMetric2.unit})
+                    ({shortLabel2}) {activeMetric2.title} · Y Kanan ({activeMetric2.unit})
                   </span>
                 </div>
               </div>
@@ -1664,6 +1898,183 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           </div>
         </div>
 
+        {/* In-Canvas & Fullscreen Hide/Show Interactive Filter Strip (No Scrolling Up Needed!) */}
+        <div className="rounded-2xl bg-[#F8FAFC] dark:bg-slate-900/75 border border-neutral-200/85 dark:border-slate-800 px-3 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-neutral-400 dark:text-slate-500 mr-1">
+              Tampil/Sembunyi:
+            </span>
+
+            {/* Individual Selected Region Eye Toggles */}
+            {effectiveRegionCodes.map((code) => {
+              const pal = REGION_COLOR_PALETTE[code];
+              const isHidden = hiddenRegionCodes.includes(code);
+              return (
+                <button
+                  key={`vis-${code}`}
+                  type="button"
+                  onClick={() => handleToggleRegionVisibility(code)}
+                  title={
+                    isHidden
+                      ? `Tampilkan ${pal?.shortName || code} di grafik`
+                      : `Sembunyikan sementara ${pal?.shortName || code} dari grafik`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                    isHidden
+                      ? 'bg-transparent text-neutral-400 dark:text-slate-500 border-neutral-200/70 dark:border-slate-800 line-through opacity-65 hover:opacity-100'
+                      : 'bg-white dark:bg-[#111827] text-[#141414] dark:text-slate-100 shadow-2xs'
+                  }`}
+                  style={
+                    !isHidden && pal
+                      ? {
+                          borderColor: `${pal.hex}66`,
+                        }
+                      : undefined
+                  }
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: pal?.hex || '#64748B',
+                      opacity: isHidden ? 0.35 : 1,
+                    }}
+                  />
+                  <span className="truncate max-w-[130px]">
+                    {pal?.shortName || code}
+                  </span>
+                  {isHidden ? (
+                    <EyeOff className="w-3 h-3 shrink-0 text-neutral-400" />
+                  ) : (
+                    <Eye
+                      className="w-3 h-3 shrink-0"
+                      style={{ color: pal?.hex || '#0284C7' }}
+                    />
+                  )}
+                </button>
+              );
+            })}
+
+            {hiddenRegionCodes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setHiddenRegionCodes([])}
+                className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold text-[#0284C7] dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/50 cursor-pointer"
+              >
+                Tampilkan Semua
+              </button>
+            )}
+
+            {/* Quick Add/Manage All 16 Regions directly inside Canvas / Full Screen */}
+            <button
+              type="button"
+              onClick={() => setShowStageRegionPicker((p) => !p)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                showStageRegionPicker
+                  ? 'bg-[#141414] dark:bg-sky-600 text-white border-[#141414] dark:border-sky-500'
+                  : 'bg-white dark:bg-slate-800 text-[#0284C7] dark:text-sky-400 border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/50'
+              }`}
+            >
+              <Plus className="w-3 h-3" />
+              <span>
+                {showStageRegionPicker ? 'Tutup Wilayah' : 'Atur Wilayah'}
+              </span>
+            </button>
+
+            {/* Dual Indicator Series Visibility Toggles */}
+            {isDualMode && activeMetric2 && (
+              <div className="inline-flex items-center gap-1 ml-auto pl-2 border-l border-neutral-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setShowSeries1((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-extrabold border transition-colors cursor-pointer ${
+                    showSeries1
+                      ? 'bg-sky-50 dark:bg-sky-950/60 text-[#0284C7] dark:text-sky-300 border-sky-300 dark:border-sky-700'
+                      : 'bg-transparent text-neutral-400 border-neutral-200 dark:border-slate-800 line-through'
+                  }`}
+                >
+                  {showSeries1 ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  <span>● {shortLabel1}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSeries2((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-extrabold border transition-colors cursor-pointer ${
+                    showSeries2
+                      ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                      : 'bg-transparent text-neutral-400 border-neutral-200 dark:border-slate-800 line-through'
+                  }`}
+                >
+                  {showSeries2 ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  <span>◆ {shortLabel2}</span>
+                </button>
+              </div>
+            )}
+
+            {/* COVID-19 Structural Break Boundary Toggle */}
+            {covidBoundary && (
+              <button
+                type="button"
+                onClick={() => setShowCovidBoundary((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold border transition-colors cursor-pointer ${
+                  isDualMode ? '' : 'ml-auto'
+                } ${
+                  showCovidBoundary
+                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                    : 'bg-transparent text-neutral-400 dark:text-slate-500 border-neutral-200 dark:border-slate-800'
+                }`}
+              >
+                {showCovidBoundary ? (
+                  <Eye className="w-3 h-3" />
+                ) : (
+                  <EyeOff className="w-3 h-3" />
+                )}
+                <span>Batas COVID-19</span>
+              </button>
+            )}
+          </div>
+
+          {/* Inline Full-16-Region Selector (reachable inside Full Screen without scrolling up!) */}
+          {showStageRegionPicker && (
+            <div className="pt-2 border-t border-neutral-200/80 dark:border-slate-800 flex flex-wrap gap-1.5">
+              {availableRegionsForMetric.map((reg) => {
+                const checked = effectiveRegionCodes.includes(reg.code);
+                const pal = REGION_COLOR_PALETTE[reg.code];
+                return (
+                  <button
+                    key={`stage-pick-${reg.code}`}
+                    type="button"
+                    onClick={() => handleToggleRegion(reg.code)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                      checked
+                        ? 'bg-white dark:bg-[#111827] text-[#141414] dark:text-white shadow-2xs'
+                        : 'bg-transparent text-neutral-500 dark:text-slate-400 border-neutral-200 dark:border-slate-700 hover:bg-white/70 dark:hover:bg-slate-800'
+                    }`}
+                    style={
+                      checked && pal
+                        ? { borderColor: pal.hex }
+                        : undefined
+                    }
+                  >
+                    {checked ? (
+                      <CheckSquare
+                        className="w-3 h-3 shrink-0"
+                        style={{ color: pal?.hex || '#0284C7' }}
+                      />
+                    ) : (
+                      <Square className="w-3 h-3 shrink-0 opacity-45" />
+                    )}
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: pal?.hex || '#64748B' }}
+                    />
+                    <span>{pal?.shortName || reg.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* SVG Animated Canvas */}
         <div
           className={`relative rounded-2xl bg-[#F8FAFC] dark:bg-[#0B1120] border border-neutral-200/90 dark:border-slate-800 p-3 sm:p-4 overflow-x-auto ${
@@ -1702,24 +2113,24 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               </clipPath>
             </defs>
 
-            {/* Dual Y-Axis Unit Headers (shown in Dual Indicator mode) */}
+            {/* Dual Y-Axis Unit Headers (uses custom short indicator labels) */}
             {isDualMode && activeMetric2 && (
               <>
                 <text
                   x={padL}
-                  y={padT - 14}
+                  y={padT - 18}
                   textAnchor="start"
                   className="fill-[#0284C7] dark:fill-sky-400 text-[11px] font-extrabold"
                 >
-                  ← Ind. 1 ({activeMetric.unit})
+                  ← {shortLabel1} ({activeMetric.unit})
                 </text>
                 <text
                   x={plotR}
-                  y={padT - 14}
+                  y={padT - 18}
                   textAnchor="end"
                   className="fill-amber-600 dark:fill-amber-400 text-[11px] font-extrabold"
                 >
-                  Ind. 2 ({activeMetric2.unit}) →
+                  {shortLabel2} ({activeMetric2.unit}) →
                 </text>
                 <line
                   x1={plotR}
@@ -1796,6 +2207,54 @@ export const RegionalTrajectoryCanvasSection: React.FC<
               >
                 {activeYearLabel}
               </text>
+            )}
+
+            {/* Pre-COVID vs COVID-19 / Post-COVID Structural Break Divider */}
+            {showCovidBoundary && covidBoundary && (
+              <g className="pointer-events-none select-none">
+                {covidBoundary.bandEndX > covidBoundary.bandStartX + 4 && (
+                  <rect
+                    x={covidBoundary.bandStartX}
+                    y={padT}
+                    width={covidBoundary.bandEndX - covidBoundary.bandStartX}
+                    height={plotH}
+                    fill={
+                      isDarkMode
+                        ? 'rgba(244, 63, 94, 0.065)'
+                        : 'rgba(225, 29, 72, 0.045)'
+                    }
+                  />
+                )}
+                <line
+                  x1={covidBoundary.dividerX}
+                  x2={covidBoundary.dividerX}
+                  y1={padT - 4}
+                  y2={padT + plotH}
+                  stroke={
+                    isDarkMode
+                      ? 'rgba(251, 113, 133, 0.65)'
+                      : 'rgba(225, 29, 72, 0.55)'
+                  }
+                  strokeWidth={1.6}
+                  strokeDasharray="5 4"
+                />
+                <text
+                  x={covidBoundary.dividerX - 8}
+                  y={padT + 13}
+                  textAnchor="end"
+                  className="fill-neutral-500 dark:fill-slate-400 text-[9.5px] font-extrabold uppercase tracking-wider"
+                >
+                  ← {covidBoundary.leftLabel}
+                </text>
+                <text
+                  x={covidBoundary.dividerX + 8}
+                  y={padT + 13}
+                  textAnchor="start"
+                  className="fill-rose-600 dark:fill-rose-400 text-[9.5px] font-extrabold uppercase tracking-wider"
+                >
+                  {covidBoundary.rightLabel} →
+                </text>
+              </g>
             )}
 
             {/* Vertical Year Columns & Clickable X-Axis Year Checkpoints */}
@@ -1912,9 +2371,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                   stroke={item.hex}
                   strokeWidth={1.5}
                   strokeOpacity={0.14}
-                  strokeDasharray={
-                    dash1 ?? (!isDualMode && item.code === '0000' ? '5 4' : undefined)
-                  }
+                  strokeDasharray={dash1}
                 />
               ) : null
             )}
@@ -1951,7 +2408,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                 </g>
               ))}
 
-              {/* Indicator 1 Curves (Left Y-Axis, Circle Markers, User-chosen Line Style) */}
+              {/* Indicator 1 Curves (Left Y-Axis, Circle Markers, Strictly Follows User-chosen Line Style for ALL Regions) */}
               {renderedData.items1.map((item) => (
                 <g key={`curve1-${item.code}`}>
                   {item.areaPath && (
@@ -1964,10 +2421,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                       stroke={item.hex}
                       strokeWidth={item.isPrimary ? 3.8 : 2.5}
                       strokeLinecap="round"
-                      strokeDasharray={
-                        dash1 ??
-                        (!isDualMode && item.code === '0000' ? '7 4' : undefined)
-                      }
+                      strokeDasharray={dash1}
                     />
                   )}
                   {item.pts.map((pt) => (
@@ -2098,7 +2552,9 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                       isDualMode ? 'text-[10.5px]' : 'text-[11px]'
                     } ${lbl.isPrimary ? 'font-black' : 'font-bold'}`}
                   >
-                    {lbl.shortName} · {lbl.valStr}
+                    {lbl.shortName}
+                    {isDualMode || hasCustomLabel1 ? ` (${lbl.indicatorTag})` : ''} ·{' '}
+                    {lbl.valStr}
                     {isDualMode ? ` ${lbl.unit}` : ''}
                   </text>
                 </g>
@@ -2344,7 +2800,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     {activeMetric2 && row.val2 !== null && (
                       <div className="mt-2 pt-2 border-t border-neutral-200/75 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
                         <span className="truncate text-amber-700 dark:text-amber-400 font-bold">
-                          ◆ {activeMetric2.title.slice(0, 22)}
+                          ◆ {shortLabel2}
                         </span>
                         <span className="font-mono-tabular font-extrabold text-[#141414] dark:text-slate-100 shrink-0">
                           {fmtVal2(row.val2)} {activeMetric2.unit}

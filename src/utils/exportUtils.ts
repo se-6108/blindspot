@@ -2975,12 +2975,15 @@ export interface MultiRegionCanvasExportSeries {
  */
 export function downloadMultiRegionCanvasPng(params: {
   indicatorTitle: string;
+  indicatorShortLabel1?: string;
   unit: string;
   decimals: number;
   directionSemantics: 'higher_is_better' | 'lower_is_better';
   lineStyle1?: TrajectoryLineStyle;
+  showCovidBoundary?: boolean;
   secondaryMetric?: {
     title: string;
+    shortLabel?: string;
     unit: string;
     decimals: number;
     directionSemantics: 'higher_is_better' | 'lower_is_better';
@@ -3000,10 +3003,12 @@ export function downloadMultiRegionCanvasPng(params: {
 }): void {
   const {
     indicatorTitle,
+    indicatorShortLabel1,
     unit,
     decimals,
     directionSemantics,
     lineStyle1 = 'solid',
+    showCovidBoundary = true,
     secondaryMetric = null,
     years,
     activeYearIdx,
@@ -3013,6 +3018,9 @@ export function downloadMultiRegionCanvasPng(params: {
     brandName = 'BLINDSPOT',
     subBrand = "Revealing the facts you didn't see coming.",
   } = params;
+
+  const shortTag1 = (indicatorShortLabel1 || 'Ind. 1').trim();
+  const shortTag2 = (secondaryMetric?.shortLabel || 'Ind. 2').trim();
 
   if (years.length === 0 || series.length === 0) return;
 
@@ -3091,7 +3099,7 @@ export function downloadMultiRegionCanvasPng(params: {
       return directionSemantics === 'lower_is_better' ? av - bv : bv - av;
     });
 
-  const logicalW = isDual ? 1380 : 1260;
+  const logicalW = isDual ? 1440 : 1280;
   const cardX = 36;
   const cardY = 28;
   const cardW = logicalW - 72;
@@ -3234,8 +3242,12 @@ export function downloadMultiRegionCanvasPng(params: {
 
     ctx.fillStyle = pal.inkPrimary;
     ctx.font = '800 12px "Montserrat", sans-serif';
-    const label1 = `Indikator 1 (Sumbu Kiri): ${indicatorTitle} (${unit})`;
-    ctx.fillText(label1, padX + 58, curY + 20);
+    const label1 = `(${shortTag1}) ${indicatorTitle} · Y Kiri (${unit})`;
+    ctx.fillText(
+      splitWrappedLines(ctx, label1, contentW * 0.45, 1)[0] || label1,
+      padX + 58,
+      curY + 20
+    );
 
     // Swatch 2
     const midX = padX + Math.floor(contentW * 0.52);
@@ -3257,7 +3269,7 @@ export function downloadMultiRegionCanvasPng(params: {
 
     ctx.fillStyle = pal.inkPrimary;
     ctx.font = '800 12px "Montserrat", sans-serif';
-    const label2 = `Indikator 2 (Sumbu Kanan): ${secondaryMetric.title} (${secondaryMetric.unit})`;
+    const label2 = `(${shortTag2}) ${secondaryMetric.title} · Y Kanan (${secondaryMetric.unit})`;
     ctx.fillText(
       splitWrappedLines(ctx, label2, contentW * 0.44, 1)[0] || label2,
       midX + 42,
@@ -3338,10 +3350,10 @@ export function downloadMultiRegionCanvasPng(params: {
   }
 
   const plotL = chartBoxX + 82;
-  const rightAxisWidth = isDual ? 76 : 0;
-  const labelLaneW = isDual ? 315 : 285;
+  const rightAxisWidth = isDual ? 78 : 0;
+  const labelLaneW = isDual ? 368 : 295;
   const plotR = chartBoxX + chartBoxW - rightAxisWidth - labelLaneW;
-  const plotT = chartBoxY + 46;
+  const plotT = chartBoxY + 52;
   const plotB = chartBoxY + chartBoxH - 54;
   const plotW = plotR - plotL;
   const plotH = plotB - plotT;
@@ -3355,13 +3367,13 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.fillStyle = pal.accentText;
   ctx.font = '800 11px "Montserrat", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(`← ${unit}`, plotL, plotT - 18);
+  ctx.fillText(isDual ? `← ${shortTag1} (${unit})` : `← ${unit}`, plotL, plotT - 20);
 
   if (isDual && secondaryMetric) {
     ctx.fillStyle = '#D97706';
     ctx.font = '800 11px "Montserrat", sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${secondaryMetric.unit} →`, plotR + rightAxisWidth - 8, plotT - 18);
+    ctx.fillText(`${shortTag2} (${secondaryMetric.unit}) →`, plotR + rightAxisWidth - 8, plotT - 20);
     ctx.textAlign = 'left';
   }
 
@@ -3404,6 +3416,75 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.restore();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
+
+  // Pre-COVID vs COVID-19 / Post-COVID structural break divider
+  if (showCovidBoundary && years.length >= 2) {
+    const nums = years.map((y) => parseInt(y, 10));
+    let lastPreIdx = -1;
+    let firstCovidIdx = -1;
+    let lastPandemicIdx = -1;
+    let firstPostIdx = -1;
+    nums.forEach((n, idx) => {
+      if (n <= 2019) lastPreIdx = idx;
+      if (n >= 2020 && firstCovidIdx === -1) firstCovidIdx = idx;
+      if (n >= 2020 && n <= 2021) lastPandemicIdx = idx;
+      if (n >= 2022 && firstPostIdx === -1) firstPostIdx = idx;
+    });
+
+    let dividerX: number | null = null;
+    let bandStartX = 0;
+    let bandEndX = 0;
+    let leftLbl = '';
+    let rightLbl = '';
+
+    if (lastPreIdx >= 0 && firstCovidIdx >= 0) {
+      dividerX = (getX(lastPreIdx) + getX(firstCovidIdx)) / 2;
+      bandStartX = dividerX;
+      bandEndX =
+        lastPandemicIdx >= 0 && firstPostIdx >= 0
+          ? (getX(lastPandemicIdx) + getX(firstPostIdx)) / 2
+          : lastPandemicIdx >= 0
+          ? getX(lastPandemicIdx)
+          : dividerX;
+      leftLbl = '← PRA-COVID';
+      rightLbl = 'COVID-19 & PASCA-COVID →';
+    } else if (lastPandemicIdx >= 0 && firstPostIdx >= 0) {
+      dividerX = (getX(lastPandemicIdx) + getX(firstPostIdx)) / 2;
+      bandStartX = plotL;
+      bandEndX = dividerX;
+      leftLbl = '← ERA COVID-19';
+      rightLbl = 'PASCA-COVID →';
+    }
+
+    if (dividerX !== null) {
+      ctx.save();
+      if (bandEndX > bandStartX + 4) {
+        ctx.fillStyle = isDark
+          ? 'rgba(244, 63, 94, 0.065)'
+          : 'rgba(225, 29, 72, 0.045)';
+        ctx.fillRect(bandStartX, plotT, bandEndX - bandStartX, plotH);
+      }
+      ctx.beginPath();
+      ctx.setLineDash([5, 4]);
+      ctx.moveTo(dividerX, plotT - 4);
+      ctx.lineTo(dividerX, plotB);
+      ctx.strokeStyle = isDark
+        ? 'rgba(251, 113, 133, 0.65)'
+        : 'rgba(225, 29, 72, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = '800 9.5px "Montserrat", sans-serif';
+      ctx.fillStyle = pal.inkMuted;
+      ctx.textAlign = 'right';
+      ctx.fillText(leftLbl, dividerX - 8, plotT + 14);
+      ctx.fillStyle = isDark ? '#FB7185' : '#E11D48';
+      ctx.textAlign = 'left';
+      ctx.fillText(rightLbl, dividerX + 8, plotT + 14);
+      ctx.restore();
+    }
+  }
 
   // Vertical active-year highlight line
   const activeX = getX(clampedIdx);
@@ -3511,7 +3592,7 @@ export function downloadMultiRegionCanvasPng(params: {
         y: lastPt.y,
         targetY: lastPt.y,
         x: lastPt.x,
-        label: `${s.shortName} · ${fmtVal2(lastPt.val)} ${secondaryMetric.unit}`,
+        label: `${s.shortName} (${shortTag2}) · ${fmtVal2(lastPt.val)} ${secondaryMetric.unit}`,
         hex: s.hex,
         isPrimary: Boolean(s.isPrimary),
         lineStyle: secondaryMetric.lineStyle,
@@ -3585,12 +3666,7 @@ export function downloadMultiRegionCanvasPng(params: {
       }
       ctx.strokeStyle = s.hex;
       ctx.lineWidth = s.isPrimary ? 4.2 : 2.8;
-      const dash1 =
-        lineStyle1 !== 'solid'
-          ? getCanvasLineDash(lineStyle1)
-          : !isDual && s.code === '0000'
-          ? [7, 4]
-          : [];
+      const dash1 = getCanvasLineDash(lineStyle1);
       if (dash1.length > 0) ctx.setLineDash(dash1);
       ctx.lineCap = 'round';
       ctx.stroke();
@@ -3615,7 +3691,7 @@ export function downloadMultiRegionCanvasPng(params: {
       targetY: lastPt.y,
       x: lastPt.x,
       label: isDual
-        ? `${s.shortName} · ${fmtVal1(lastPt.val)} ${unit}`
+        ? `${s.shortName} (${shortTag1}) · ${fmtVal1(lastPt.val)} ${unit}`
         : `${s.shortName} · ${fmtVal1(lastPt.val)}`,
       hex: s.hex,
       isPrimary: Boolean(s.isPrimary),
@@ -3755,7 +3831,7 @@ export function downloadMultiRegionCanvasPng(params: {
       if (isDual && secondaryMetric && row.secValAtActive !== null) {
         ctx.fillStyle = isDark ? '#FBBF24' : '#B45309';
         ctx.font = '700 11.5px "Montserrat", sans-serif';
-        const secLabel = `${secondaryMetric.title.slice(0, 18)}: ${fmtVal2(
+        const secLabel = `${shortTag2}: ${fmtVal2(
           row.secValAtActive
         )} ${secondaryMetric.unit}`;
         ctx.fillText(

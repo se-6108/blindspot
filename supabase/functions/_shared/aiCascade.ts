@@ -301,6 +301,147 @@ async function callExternalOpenAICompatible(
   throw lastError;
 }
 
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatIndoMonthYear(date: Date): string {
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ];
+  return `${months[date.getMonth()] || ''} ${date.getFullYear()}`.trim();
+}
+
+export async function fetchRecentNewsGrounding(
+  topicQuery: string
+): Promise<{ promptSnippet: string; links: GroundingSourceLink[] }> {
+  const cleanedTopic = topicQuery
+    .replace(/[()[\]{}.,:/\\]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+  if (!cleanedTopic) return { promptSnippet: '', links: [] };
+
+  // Build 2 focused Indonesian news queries: local Kalbar/Kapuas Hulu + national policy/economy
+  const queries = [
+    `${cleanedTopic} ("Kapuas Hulu" OR "Kalimantan Barat" OR Kalbar) when:1y`,
+    `${cleanedTopic} (Indonesia OR BPS OR ekonomi OR daerah) when:1y`,
+  ];
+
+  const nowMs = Date.now();
+  const maxAgeMs = 540 * 24 * 60 * 60 * 1000; // Strict freshness window: max ~18 months
+  const seenTitles = new Set<string>();
+  const collected: {
+    title: string;
+    source: string;
+    dateLabel: string;
+    timestamp: number;
+    url: string;
+  }[] = [];
+
+  await Promise.all(
+    queries.map(async (q) => {
+      try {
+        const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
+          q
+        )}&hl=id&gl=ID&ceid=ID:id`;
+        const resp = await fetch(rssUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; BlindspotDataJournalism/1.0)',
+            Accept: 'application/rss+xml, application/xml, text/xml',
+          },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!resp.ok) return;
+        const xml = await resp.text();
+        const itemMatches = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+
+        for (const itemXml of itemMatches.slice(0, 8)) {
+          const rawTitle = itemXml.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '';
+          const rawLink = itemXml.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '';
+          const rawPubDate = itemXml.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '';
+          const rawSource = itemXml.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '';
+
+          const safeUrl = sanitizeHttpUrl(decodeXmlEntities(rawLink));
+          if (!safeUrl) continue;
+
+          const parsedDate = rawPubDate ? new Date(decodeXmlEntities(rawPubDate)) : null;
+          const ts = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.getTime() : 0;
+          if (!ts || nowMs - ts > maxAgeMs) continue; // Reject stale/outdated news
+
+          let cleanTitle = decodeXmlEntities(rawTitle);
+          const sourceName = decodeXmlEntities(rawSource);
+          if (sourceName && cleanTitle.endsWith(` - ${sourceName}`)) {
+            cleanTitle = cleanTitle.slice(0, -(sourceName.length + 3)).trim();
+          }
+
+          const normKey = cleanTitle.toLowerCase().slice(0, 52);
+          if (!cleanTitle || seenTitles.has(normKey)) continue;
+          seenTitles.add(normKey);
+
+          collected.push({
+            title: cleanTitle.slice(0, 140),
+            source: sourceName || 'Media Nasional/Daerah',
+            dateLabel: formatIndoMonthYear(parsedDate!),
+            timestamp: ts,
+            url: safeUrl,
+          });
+        }
+      } catch {
+        // Non-blocking: continue even if RSS fetch times out
+      }
+    })
+  );
+
+  if (collected.length === 0) {
+    return { promptSnippet: '', links: [] };
+  }
+
+  // Sort newest first, prioritize items mentioning Kapuas Hulu / Kalbar
+  collected.sort((a, b) => {
+    const aLocal = /kapuas hulu|kalbar|kalimantan barat|putussibau|sintang|pontianak/i.test(
+      `${a.title} ${a.source}`
+    )
+      ? 1
+      : 0;
+    const bLocal = /kapuas hulu|kalbar|kalimantan barat|putussibau|sintang|pontianak/i.test(
+      `${b.title} ${b.source}`
+    )
+      ? 1
+      : 0;
+    if (aLocal !== bLocal) return bLocal - aLocal;
+    return b.timestamp - a.timestamp;
+  });
+
+  const topItems = collected.slice(0, 6);
+  const promptSnippet = topItems
+    .map(
+      (item, idx) =>
+        `${idx + 1}. [${item.source}, ${item.dateLabel}] ${item.title}`
+    )
+    .join('\n');
+
+  const links: GroundingSourceLink[] = topItems.slice(0, 3).map((item) => ({
+    title: `${item.source} (${item.dateLabel}): ${
+      item.title.length > 54 ? `${item.title.slice(0, 51)}...` : item.title
+    }`,
+    url: item.url,
+  }));
+
+  return { promptSnippet, links };
+}
+
 function extractGeminiGroundingSources(responseJson: any): GroundingSourceLink[] {
   const chunks = responseJson?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
   const links: GroundingSourceLink[] = [];
@@ -309,7 +450,7 @@ function extractGeminiGroundingSources(responseJson: any): GroundingSourceLink[]
   for (const chunk of chunks) {
     const uri = chunk?.web?.uri;
     const safeUrl = typeof uri === 'string' ? sanitizeHttpUrl(uri) : null;
-    const title = chunk?.web?.title || 'Rujukan Resmi';
+    const title = chunk?.web?.title || 'Rujukan Berita & Data';
     if (safeUrl && !seen.has(safeUrl)) {
       seen.add(safeUrl);
       links.push({ title, url: safeUrl });
@@ -318,58 +459,86 @@ function extractGeminiGroundingSources(responseJson: any): GroundingSourceLink[]
   return links;
 }
 
+function mergeUniqueLinks(
+  ...groups: GroundingSourceLink[][]
+): GroundingSourceLink[] {
+  const seen = new Set<string>();
+  const merged: GroundingSourceLink[] = [];
+  for (const group of groups) {
+    for (const item of group) {
+      if (item?.url && !seen.has(item.url)) {
+        seen.add(item.url);
+        merged.push(item);
+      }
+    }
+  }
+  return merged;
+}
+
+export interface SmartAiCascadeOptions {
+  enableWebSearch?: boolean;
+  newsTopicQuery?: string;
+}
+
 export async function runSmartAiCascade(
   systemPrompt: string,
   userPrompt: string,
   validateParsed: (parsed: any) => boolean,
-  temperature = 0.3
+  temperature = 0.45,
+  options?: SmartAiCascadeOptions
 ): Promise<{ parsed: any; groundingSources: GroundingSourceLink[] }> {
-  const configuredExternal = getConfiguredExternalProviders();
+  const enableWebSearch = Boolean(options?.enableWebSearch);
+  let newsLinks: GroundingSourceLink[] = [];
+  let enrichedUserPrompt = userPrompt;
 
-  for (const provider of configuredExternal) {
-    try {
-      const { parsed } = await callExternalOpenAICompatible(
-        provider,
-        systemPrompt,
-        userPrompt,
-        temperature
-      );
-      if (parsed && validateParsed(parsed)) {
-        return { parsed, groundingSources: [] };
-      }
-    } catch {
-      // Automatically cascade to the next configured provider/model
+  if (enableWebSearch && options?.newsTopicQuery) {
+    const recentNews = await fetchRecentNewsGrounding(options.newsTopicQuery);
+    newsLinks = recentNews.links;
+    if (recentNews.promptSnippet) {
+      enrichedUserPrompt = `${userPrompt}\n\nBERITA & FENOMENA TERKINI TERVERIFIKASI (18 BULAN TERAKHIR, WAJIB JADIKAN KONTEKS JIKA RELEVAN DAN JANGAN PAKAI BERITA KEDALUWARSA):\n${recentNews.promptSnippet}`;
     }
   }
 
+  const configuredExternal = getConfiguredExternalProviders();
   const geminiKey = cleanEnvSecret('GEMINI_API_KEY');
-  if (configuredExternal.length === 0 && (!geminiKey || geminiKey === 'MY_GEMINI_API_KEY')) {
+  const hasGeminiKey = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+
+  if (configuredExternal.length === 0 && !hasGeminiKey) {
     throw new Error('NO_AI_KEY_CONFIGURED');
   }
 
-  if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
-    const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const tryGemini = async (withSearchTool: boolean) => {
+    if (!hasGeminiKey) return null;
+    const geminiModels = ['gemini-2.5-flash'];
     for (const model of geminiModels) {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model
         )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
 
+        const payload: Record<string, unknown> = {
+          systemInstruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: enrichedUserPrompt }],
+            },
+          ],
+          generationConfig: withSearchTool
+            ? { temperature }
+            : { temperature, responseMimeType: 'application/json' },
+        };
+
+        if (withSearchTool) {
+          payload.tools = [{ google_search: {} }];
+        }
+
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
-              },
-            ],
-            generationConfig: {
-              temperature,
-              responseMimeType: 'application/json',
-            },
-          }),
+          body: JSON.stringify(payload),
           signal: AbortSignal.timeout(35000),
         });
 
@@ -381,15 +550,46 @@ export async function runSmartAiCascade(
             .join('\n') || '{}';
         const parsed = extractJsonFromText(rawText);
         if (parsed && validateParsed(parsed)) {
+          const geminiLinks = extractGeminiGroundingSources(json);
           return {
             parsed,
-            groundingSources: extractGeminiGroundingSources(json),
+            groundingSources: mergeUniqueLinks(geminiLinks, newsLinks),
           };
         }
       } catch {
-        // Try next Gemini model
+        // Try next strategy
       }
     }
+    return null;
+  };
+
+  // When web search grounding is requested, prioritize Gemini 2.5 Flash + Google Search first
+  if (enableWebSearch && hasGeminiKey) {
+    const groundedResult = await tryGemini(true);
+    if (groundedResult) return groundedResult;
+  }
+
+  // Cascade across configured external providers (enriched with verified live recent news RSS!)
+  for (const provider of configuredExternal) {
+    try {
+      const { parsed } = await callExternalOpenAICompatible(
+        provider,
+        systemPrompt,
+        enrichedUserPrompt,
+        temperature
+      );
+      if (parsed && validateParsed(parsed)) {
+        return { parsed, groundingSources: newsLinks };
+      }
+    } catch {
+      // Automatically cascade to the next configured provider/model
+    }
+  }
+
+  // Final Gemini fallback (JSON mode without search tool)
+  if (hasGeminiKey) {
+    const fallbackGemini = await tryGemini(false);
+    if (fallbackGemini) return fallbackGemini;
   }
 
   throw new Error('ALL_AI_MODELS_UNAVAILABLE');

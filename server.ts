@@ -352,54 +352,306 @@ async function callExternalOpenAICompatible(
   throw lastError;
 }
 
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatIndoMonthYear(date: Date): string {
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ];
+  return `${months[date.getMonth()] || ''} ${date.getFullYear()}`.trim();
+}
+
+async function fetchRecentNewsGrounding(
+  topicQuery: string
+): Promise<{ promptSnippet: string; links: GroundingSourceLink[] }> {
+  const cleanedTopic = topicQuery
+    .replace(/[()[\]{}.,:/\\]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+  if (!cleanedTopic) return { promptSnippet: '', links: [] };
+
+  const queries = [
+    `${cleanedTopic} ("Kapuas Hulu" OR "Kalimantan Barat" OR Kalbar) when:1y`,
+    `${cleanedTopic} (Indonesia OR BPS OR ekonomi OR daerah) when:1y`,
+  ];
+
+  const nowMs = Date.now();
+  const maxAgeMs = 540 * 24 * 60 * 60 * 1000; // Strict freshness: last ~18 months
+  const seenTitles = new Set<string>();
+  const collected: {
+    title: string;
+    source: string;
+    dateLabel: string;
+    timestamp: number;
+    url: string;
+  }[] = [];
+
+  await Promise.all(
+    queries.map(async (q) => {
+      try {
+        const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
+          q
+        )}&hl=id&gl=ID&ceid=ID:id`;
+        const resp = await fetch(rssUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; BlindspotDataJournalism/1.0)',
+            Accept: 'application/rss+xml, application/xml, text/xml',
+          },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!resp.ok) return;
+        const xml = await resp.text();
+        const itemMatches = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+
+        for (const itemXml of itemMatches.slice(0, 8)) {
+          const rawTitle = itemXml.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '';
+          const rawLink = itemXml.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '';
+          const rawPubDate = itemXml.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '';
+          const rawSource = itemXml.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '';
+
+          const safeUrl = sanitizeHttpUrl(decodeXmlEntities(rawLink));
+          if (!safeUrl) continue;
+
+          const parsedDate = rawPubDate ? new Date(decodeXmlEntities(rawPubDate)) : null;
+          const ts = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.getTime() : 0;
+          if (!ts || nowMs - ts > maxAgeMs) continue;
+
+          let cleanTitle = decodeXmlEntities(rawTitle);
+          const sourceName = decodeXmlEntities(rawSource);
+          if (sourceName && cleanTitle.endsWith(` - ${sourceName}`)) {
+            cleanTitle = cleanTitle.slice(0, -(sourceName.length + 3)).trim();
+          }
+
+          const normKey = cleanTitle.toLowerCase().slice(0, 52);
+          if (!cleanTitle || seenTitles.has(normKey)) continue;
+          seenTitles.add(normKey);
+
+          collected.push({
+            title: cleanTitle.slice(0, 140),
+            source: sourceName || 'Media Nasional/Daerah',
+            dateLabel: formatIndoMonthYear(parsedDate!),
+            timestamp: ts,
+            url: safeUrl,
+          });
+        }
+      } catch {
+        // Non-blocking
+      }
+    })
+  );
+
+  if (collected.length === 0) return { promptSnippet: '', links: [] };
+
+  collected.sort((a, b) => {
+    const aLocal = /kapuas hulu|kalbar|kalimantan barat|putussibau|sintang|pontianak/i.test(
+      `${a.title} ${a.source}`
+    )
+      ? 1
+      : 0;
+    const bLocal = /kapuas hulu|kalbar|kalimantan barat|putussibau|sintang|pontianak/i.test(
+      `${b.title} ${b.source}`
+    )
+      ? 1
+      : 0;
+    if (aLocal !== bLocal) return bLocal - aLocal;
+    return b.timestamp - a.timestamp;
+  });
+
+  const topItems = collected.slice(0, 6);
+  const promptSnippet = topItems
+    .map(
+      (item, idx) =>
+        `${idx + 1}. [${item.source}, ${item.dateLabel}] ${item.title}`
+    )
+    .join('\n');
+
+  const links: GroundingSourceLink[] = topItems.slice(0, 3).map((item) => ({
+    title: `${item.source} (${item.dateLabel}): ${
+      item.title.length > 54 ? `${item.title.slice(0, 51)}...` : item.title
+    }`,
+    url: item.url,
+  }));
+
+  return { promptSnippet, links };
+}
+
+function mergeUniqueLinks(
+  ...groups: GroundingSourceLink[][]
+): GroundingSourceLink[] {
+  const seen = new Set<string>();
+  const merged: GroundingSourceLink[] = [];
+  for (const group of groups) {
+    for (const item of group) {
+      if (item?.url && !seen.has(item.url)) {
+        seen.add(item.url);
+        merged.push(item);
+      }
+    }
+  }
+  return merged;
+}
+
+function extractInteractionTextAndLinks(interaction: any): {
+  text: string;
+  links: GroundingSourceLink[];
+} {
+  const textParts: string[] = [];
+  const links: GroundingSourceLink[] = [];
+  const seen = new Set<string>();
+
+  const collectOutputs = (outputs: any[]) => {
+    for (const out of outputs || []) {
+      if (out?.type === 'text' && typeof out.text === 'string') {
+        textParts.push(out.text);
+        for (const ann of out.annotations || []) {
+          if (ann?.type === 'url_citation' && typeof ann.url === 'string') {
+            const safeUrl = sanitizeHttpUrl(ann.url);
+            if (safeUrl && !seen.has(safeUrl)) {
+              seen.add(safeUrl);
+              links.push({
+                title: ann.title || 'Rujukan Berita & Data',
+                url: safeUrl,
+              });
+            }
+          }
+        }
+      }
+    }
+  };
+
+  if (Array.isArray(interaction?.steps)) {
+    for (const step of interaction.steps) {
+      if (step?.type === 'model_output' && Array.isArray(step.outputs)) {
+        collectOutputs(step.outputs);
+      }
+    }
+  }
+  if (textParts.length === 0 && Array.isArray(interaction?.outputs)) {
+    collectOutputs(interaction.outputs);
+  }
+
+  return { text: textParts.join('\n'), links };
+}
+
 /**
  * Automatically cascades from the smartest configured AI model downward when tokens/rate limits hit.
- * Never falls back to fake template numbers.
+ * Enriches prompts with live recent Indonesian news context & Gemini Google Search grounding when requested.
  */
 async function runSmartAiCascade(
   systemPrompt: string,
   userPrompt: string,
   validateParsed: (parsed: any) => boolean,
-  temperature = 0.3
+  temperature = 0.45,
+  options?: { enableWebSearch?: boolean; newsTopicQuery?: string }
 ): Promise<{ parsed: any; groundingSources: GroundingSourceLink[] }> {
+  const enableWebSearch = Boolean(options?.enableWebSearch);
+  let newsLinks: GroundingSourceLink[] = [];
+  let enrichedUserPrompt = userPrompt;
+
+  if (enableWebSearch && options?.newsTopicQuery) {
+    const recentNews = await fetchRecentNewsGrounding(options.newsTopicQuery);
+    newsLinks = recentNews.links;
+    if (recentNews.promptSnippet) {
+      enrichedUserPrompt = `${userPrompt}\n\nBERITA & FENOMENA TERKINI TERVERIFIKASI (18 BULAN TERAKHIR, WAJIB JADIKAN KONTEKS JIKA RELEVAN DAN JANGAN PAKAI BERITA KEDALUWARSA):\n${recentNews.promptSnippet}`;
+    }
+  }
+
+  const ai = getGenAIClient();
   const configuredExternal = getConfiguredExternalProviders();
+
+  // Prioritize Gemini Interactions API with Google Search grounding when requested
+  if (enableWebSearch && ai) {
+    try {
+      const interaction = await (ai as any).interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: enrichedUserPrompt,
+        system_instruction: systemPrompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+      const { text, links } = extractInteractionTextAndLinks(interaction);
+      const parsed = extractJsonFromText(text || '{}');
+      if (parsed && validateParsed(parsed)) {
+        return {
+          parsed,
+          groundingSources: mergeUniqueLinks(links, newsLinks),
+        };
+      }
+    } catch {
+      // Cascade seamlessly to external providers / standard Gemini fallback
+    }
+  }
 
   for (const provider of configuredExternal) {
     try {
       const { parsed } = await callExternalOpenAICompatible(
         provider,
         systemPrompt,
-        userPrompt,
+        enrichedUserPrompt,
         temperature
       );
       if (parsed && validateParsed(parsed)) {
-        return { parsed, groundingSources: [] };
+        return { parsed, groundingSources: newsLinks };
       }
     } catch {
       // Automatically cascade to the next configured provider/model
     }
   }
 
-  // Fallback to Gemini (strongest first -> flash-lite) if GEMINI_API_KEY is configured
-  const ai = getGenAIClient();
+  // Fallback to Gemini Interactions API without search tool
   if (ai) {
     const geminiModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
     for (const model of geminiModels) {
       try {
-        const response = await ai.models.generateContent({
+        const interaction = await (ai as any).interactions.create({
           model,
-          contents: `${systemPrompt}\n\n${userPrompt}`,
-          config: { responseMimeType: 'application/json' },
+          input: enrichedUserPrompt,
+          system_instruction: systemPrompt,
+          store: false,
         });
-        const parsed = extractJsonFromText(response.text || '{}');
+        const { text, links } = extractInteractionTextAndLinks(interaction);
+        const parsed = extractJsonFromText(text || '{}');
         if (parsed && validateParsed(parsed)) {
           return {
             parsed,
-            groundingSources: extractGroundingSources(response),
+            groundingSources: mergeUniqueLinks(links, newsLinks),
           };
         }
       } catch {
-        // Try next Gemini model
+        // Try standard generateContent fallback for SDK compatibility
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: `${systemPrompt}\n\n${enrichedUserPrompt}`,
+            config: { temperature, responseMimeType: 'application/json' },
+          });
+          const parsed = extractJsonFromText(response.text || '{}');
+          if (parsed && validateParsed(parsed)) {
+            return {
+              parsed,
+              groundingSources: mergeUniqueLinks(
+                extractGroundingSources(response),
+                newsLinks
+              ),
+            };
+          }
+        } catch {
+          // Try next Gemini model
+        }
       }
     }
   }
@@ -441,18 +693,36 @@ async function startServer() {
       return;
     }
 
-    const systemPrompt = `Anda adalah analis kebijakan publik daerah dan jurnalis data senior untuk platform BLINDSPOT Kabupaten Kapuas Hulu (Kalimantan Barat).
-Gaya penulisan Anda tajam, empiris, membumi, dan terstruktur layaknya laporan jurnalisme data kelas dunia dan nota kebijakan pemerintah daerah.
+    const currentDateLabel = new Date().toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    });
+
+    const systemPrompt = `Anda adalah jurnalis data investigatif dan analis kebijakan publik daerah yang tajam untuk platform BLINDSPOT Kabupaten Kapuas Hulu (Kalimantan Barat). Waktu sekarang: ${currentDateLabel}.
+Misi Anda: mengubah angka statistik menjadi bacaan yang MENGGUGAH, TAJAM, TIDAK MONOTON, BERBASIS FAKTA EMPIRIS, dan SANGAT TERASA DI KEHIDUPAN NYATA MASYARAKAT Kapuas Hulu dan Kalimantan Barat.
 
 ATURAN KETAT YANG WAJIB DIPATUHI:
-1. DILARANG KERAS menyebut nama tokoh, firma konsultan, atau merek kerangka kerja apa pun (JANGAN pernah menulis nama Hans Rosling, Factfulness, Richard Feynman, Feynman, atau McKinsey). Terapkan ketajaman analisis empiris, analogi sehari-hari yang jernih, dan rekomendasi kebijakan terstruktur secara natural tanpa menyebut namanya.
+1. DILARANG KERAS menyebut nama tokoh, firma konsultan, atau merek kerangka kerja apa pun (JANGAN pernah menulis nama Hans Rosling, Factfulness, Richard Feynman, Feynman, atau McKinsey). Terapkan ketajaman pembongkaran mitos berbasis fakta, bahasa membumi yang terasa langsung di dapur/pasar warga, dan rekomendasi kebijakan tajam secara natural.
 2. DILARANG menggunakan tanda em-dash (\u2014). Gunakan koma, titik dua, atau tanda hubung pendek biasa.
-3. WAJIB menyertakan perbandingan konkret Kabupaten Kapuas Hulu terhadap kabupaten/kota lain di Kalimantan Barat (seperti Sintang, Melawi, Sanggau, Sekadau, Sambas, Ketapang, atau Pontianak sesuai data), angka rata-rata Provinsi Kalimantan Barat, serta angka Nasional.
-4. SEMUA rekomendasi kebijakan WAJIB realistis, dapat langsung dieksekusi oleh Pemda Kabupaten (Bupati, Bappeda, Dinas terkait, Camat, dan Kepala Desa) di Kalimantan dalam kerangka kewenangan dan kapasitas APBD kabupaten. Untuk Kabupaten Kapuas Hulu, gunakan konteks wilayah lokal yang tepat seperti Putussibau, perbatasan Badau, kawasan Danau Sentarum, Semitau, Jongkong, Selimbau, Silat Hilir, atau Embaloh (jangan keliru menyebut ibu kota kabupaten lain seperti Nanga Pinoh yang berada di Kabupaten Melawi). Contoh intervensi realistis: optimalisasi layanan Puskesmas/Posyandu dan tenaga medis pedalaman, perbaikan jalan kabupaten dan dermaga/logistik transportasi sungai Kapuas, vokasi dan pelatihan kerja lokal, hilirisasi komoditas lokal (perikanan air tawar, madu hutan, karet, sawit rakyat, tenun, ekowisata), digitalisasi pasar, dan penyaluran bantuan/program pemberdayaan terverifikasi berbasis DTSEN.
-5. KEBIJAKAN BASIS DATA SOSIAL EKONOMI TERKINI (WAJIB DIPATUHI): Indonesia saat ini sudah menggunakan DTSEN (Data Tunggal Sosial dan Ekonomi Nasional, sesuai Inpres No. 4 Tahun 2025) sebagai basis data tunggal utama yang mengintegrasikan dan menggantikan DTKS, Regsosek, dan P3KE. Setiap rekomendasi terkait pemutakhiran data sasaran, ketenagakerjaan, kemiskinan, atau bansos WAJIB merujuk DTSEN sebagai basis utama (jangan menjadikan DTKS/Regsosek sebagai basis utama; DTKS hanya boleh disinggung seperlunya sebagai data historis dalam proses transisi pemadanan ke DTSEN).
-6. REFERENSI KONSEP & METODOLOGI: Pastikan pemahaman konsep dan definisi indikator selaras dengan Metadata Indikator resmi SIRUSA BPS (https://sirusa.web.bps.go.id/metadata/).
-7. DILARANG KERAS mengusulkan megaproyek tidak realistis atau di luar kewenangan Pemda kabupaten di Kalimantan (seperti membangun kereta api, MRT, bandara internasional, jalan tol lintas pulau, atau proyek strategis nasional raksasa).
-8. Kembalikan HANYA objek JSON valid berbahasa Indonesia tanpa markdown di luar JSON.`;
+3. TAJAM, BUKAN MONOTON (ANTI-KLISÉ):
+   - JANGAN memulai dengan kalimat generik birokratis seperti "Data menunjukkan peningkatan...", "Berdasarkan grafik di atas...", atau "Pemerintah daerah perlu meningkatkan...".
+   - Langsung sorot paradoks, celah mengejutkan, pergeseran pra-COVID (<=2019) vs pandemi/pasca-COVID (>=2020) jika rentang tahun mencakup periode tersebut, atau divergensi antarwilayah/antarindikator (misalnya ketika dua indikator bergerak berlawanan atau melambat di saat provinsi lain melaju).
+   - WAJIB membandingkan posisi Kabupaten Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat (seperti Sintang, Melawi, Sanggau, Sekadau, Sambas, Ketapang, Singkawang, atau Pontianak sesuai data), angka rata-rata Provinsi Kalimantan Barat, serta angka Nasional secara proporsional.
+4. SANGAT TERASA DI MASYARAKAT (RELATE DENGAN REALITAS WARGA):
+   - Terjemahkan angka ke realitas harian warga Kapuas Hulu yang konkret: harga beras, ikan, dan kebutuhan pokok di Pasar Putussibau; biaya angkut jalur darat Lintas Selatan maupun perairan Sungai Kapuas saat musim surut/banjir; nasib pendapatan petani karet, pekebun sawit rakyat, dan nelayan Danau Sentarum; dinamika lintas batas PLBN Badau-Lubok Antu; ongkos berobat/sekolah di kecamatan hulu dan perairan (Semitau, Jongkong, Selimbau, Silat Hilir, Embaloh, Bunut Hilir); atau serapan kerja lulusan SMA/SMK lokal. Jangan keliru menyebut ibu kota kabupaten lain (seperti Nanga Pinoh yang berada di Kabupaten Melawi).
+5. KAITKAN DENGAN FENOMENA & BERITA TERKINI (BUKAN BERITA KEDALUWARSA):
+   - Gunakan konteks berita dan fenomena aktual 2025-2026 dari daftar berita terkini yang diberikan atau hasil pencarian web terbaru (sebutkan konteks media & bulan/tahun secara wajar di analisis/sitasi bila relevan, misalnya dinamika efisiensi fiskal daerah 2025-2026, fluktuasi harga pangan/komoditas karet-sawit Kalbar terbaru, program Makan Bergizi Gratis/Koperasi Desa, konektivitas jalan Lintas Selatan & perbatasan, atau daya beli kelas menengah/pekerja informal terkini).
+   - DILARANG merujuk berita lama/kedaluwarsa (tahun 2020-2023) seolah-olah baru terjadi hari ini.
+6. KEBIJAKAN REKOMENDASI VARIATIF & SPESIFIK DOMAIN (ANTI-TEMPLATE):
+   - Buat 3 rekomendasi kebijakan Pemda Kabupaten yang BENAR-BENAR BERBEDA sudut intervensinya dan melekat langsung pada akar masalah indikator yang sedang dibahas (BUKAN pola copy-paste yang sama di setiap indikator).
+   - Pilih 3 tuas yang paling relevan dengan indikator ini dari ragam instrumen kewenangan APBD Kabupaten: (a) stabilisasi pasok & logistik pangan/TPID & cold-chain ikan air tawar, (b) hilirisasi & tata niaga komoditas lokal (karet, sawit rakyat, madu hutan, tenun, ekowisata Danau Sentarum/Betung Kerihun), (c) perbaikan konektivitas kabupaten & dermaga sungai, (d) layanan kesehatan/pendidikan jemput bola wilayah perairan & insentif nakes/guru pedalaman, (e) link-and-match vokasi lokal, koperasi/BUMDes & perizinan UMKM cepat, (f) efisiensi belanja APBD/PAD & tata kelola perdagangan perbatasan PLBN Badau. Sebutkan OPD spesifik pelaksana (misal Dinkes PP & KB, Disperindagkop UKM, Dinas Pertanian & Pangan, Disnakertrans, Disdikbud, Dinas PUPR, Dinsos P3A, Bappeda) dan lokasi/sasaran nyata.
+   - DILARANG mengusulkan megaproyek tidak realistis di luar kewenangan kabupaten (kereta api, MRT, bandara internasional, jalan tol lintas pulau).
+7. ATURAN AKURAT & ANTI-REPETISI DTSEN (WAJIB DIPATUHI):
+   - Fakta resmi DTSEN (Data Tunggal Sosial dan Ekonomi Nasional, Inpres No. 4 Tahun 2025): DTSEN adalah basis data tunggal hasil integrasi Regsosek (BPS), DTKS (Kemensos), dan P3KE (Kemenko PMK) yang dipadankan dengan NIK/KK Dukcapil dan diperbarui berkala. Isinya mencakup identitas individu & keluarga, kondisi perumahan/sanitasi/aset, pendidikan, pekerjaan, status kepesertaan bansos, serta pemeringkatan kesejahteraan rumah tangga ke dalam Desil 1-10 melalui metode Proxy Means Test (PMT) BPS.
+   - DILARANG KERAS menyebut atau menyeret DTSEN untuk indikator ekonomi makro/sektoral yang tidak berkaitan langsung dengan penargetan rumah tangga rentan (seperti Pertumbuhan Ekonomi/PDRB, Inflasi, Nilai Tukar Petani, Produksi Komoditas, Perdagangan, atau Infrastruktur).
+   - Bahkan pada indikator kemiskinan/sosial (P0, P1, P2, Garis Kemiskinan, bansos, layanan dasar kelompok rentan), DTSEN TIDAK WAJIB selalu muncul; hanya boleh disebut MAKSIMAL 1 KALI dan HARUS menyebut mekanisme variabel spesifiknya (misal pemadanan keluarga Desil 1-4 untuk menekan exclusion error atau graduasi bansos produktif), DILARANG menempelkan frasa klise "berbasis DTSEN" secara berulang atau asal-asalan.
+8. REFERENSI METODOLOGI: Pastikan definisi indikator selaras dengan Metadata Indikator resmi SIRUSA BPS (https://sirusa.web.bps.go.id/metadata/).
+9. Kembalikan HANYA objek JSON valid berbahasa Indonesia tanpa markdown di luar JSON.`;
 
     const userPrompt = `KONTEKS GRAFIK YANG SEDANG DIANALISIS:
 - Tipe Visualisasi: ${contextType}
@@ -476,39 +746,45 @@ ${
 
 Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
 {
-  "headline": "Satu kalimat simpulan eksekutif tajam (maksimal 22 kata, tanpa nama tokoh/konsultan)",
-  "executiveSummaryParagraph": "Satu paragraf ringkas (2-3 kalimat) yang merangkum capaian terbaru, arah perubahan historis, dan posisi Kapuas Hulu secara presisi.",
-  "roslingFactfulness": "Pembacaan fakta empiris yang membedah tren nyata dan WAJIB membandingkan posisi Kabupaten Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat, rata-rata Provinsi Kalimantan Barat, dan angka Nasional secara proporsional.",
-  "feynmanAnalogy": "Penjelasan super sederhana dengan bahasa sehari-hari untuk orang awam (seperti menjelaskan langsung ke warga umum atau anak sekolah agar langsung paham apa arti angka dan tren ini bagi kehidupan mereka sehari-hari, tanpa istilah statistik yang rumit; TIDAK harus dipaksakan memakai analogi atau perumpamaan, cukup lugas, hangat, dan langsung mengena).",
+  "headline": "Satu kalimat temuan investigatif yang tajam, spesifik angka/arah, mematahkan anggapan umum, dan langsung mencuri perhatian (maksimal 22 kata, tanpa nama tokoh/konsultan)",
+  "executiveSummaryParagraph": "Satu paragraf tajam (2-3 kalimat) yang merangkum inti capaian terbaru, titik balik/dampak pra- vs pasca-COVID (bila ada di seri tahun), dan perbandingan posisi Kapuas Hulu secara presisi.",
+  "roslingFactfulness": "Pembacaan fakta empiris yang tajam dan membongkar mitos/celah tersembunyi dari tren data, WAJIB membandingkan posisi Kabupaten Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat, rata-rata Provinsi Kalimantan Barat, dan angka Nasional, serta mengaitkannya dengan fenomena ekonomi/sosial terkini (2025-2026) yang relevan.",
+  "feynmanAnalogy": "Penjelasan yang hangat, hidup, dan sangat terasa di kehidupan sehari-hari warga Kapuas Hulu (bahasa sehari-hari tanpa istilah statistik rumit; gambarkan dampak langsung angka ini ke dompet keluarga, harga belanja di pasar Putussibau, ongkos angkut sungai/jalan, penghasilan petani/nelayan/pekerja, atau akses layanan warga sehari-hari).",
   "mckinseyRecommendations": [
     {
-      "title": "Judul Program Aksi Pemda 1 (Realistis & Siap Dilaksanakan OPD Kabupaten)",
-      "action": "Langkah operasional konkret yang dapat langsung dijalankan OPD Kabupaten Kapuas Hulu dalam APBD kabupaten beserta lokasi/sasaran spesifiknya.",
+      "title": "Judul Terobosan Kebijakan 1 (Spesifik Domain Indikator, Bukan Klise)",
+      "action": "Langkah operasional konkret OPD Kabupaten Kapuas Hulu beserta mekanisme pelaksanaan, kecamatan/koridor sasaran nyata, dan alasan mengapa langkah ini menjawab akar masalah tren terbaru.",
       "impactTarget": "Sasaran dampak terukur dalam 1-2 tahun anggaran"
     },
     {
-      "title": "Judul Program Aksi Pemda 2 (Penguatan Layanan Dasar / Ekonomi Lokal)",
-      "action": "Langkah operasional konkret kedua yang realistis untuk karakter geografis perairan, perbatasan, dan perdesaan Kalimantan Barat.",
+      "title": "Judul Terobosan Kebijakan 2 (Tuas Berbeda: Misal Rantai Pasok / Pasar / Layanan / Fiskal)",
+      "action": "Langkah operasional kedua dengan pendekatan berbeda yang memanfaatkan karakter geografis perairan, perbatasan Badau, atau komoditas unggulan Kapuas Hulu.",
       "impactTarget": "Sasaran dampak terukur dalam 1-2 tahun anggaran"
     },
     {
-      "title": "Judul Program Aksi Pemda 3 (Tata Kelola Data & Mitigasi Jangka Menengah)",
-      "action": "Langkah operasional konkret ketiga yang dapat dieksekusi Pemda bersama kecamatan/desa tanpa bergantung pada megaproyek nasional.",
+      "title": "Judul Terobosan Kebijakan 3 (Penguatan Struktural / Kolaborasi Kecamatan-Desa-Swasta)",
+      "action": "Langkah operasional ketiga yang inovatif, realistis dalam APBD Kabupaten, dan relevan dengan dinamika kebijakan 2025-2026 (ingat: JANGAN menyebut DTSEN jika indikator bukan soal kemiskinan/bansos rumah tangga).",
       "impactTarget": "Sasaran dampak terukur dalam 1-3 tahun anggaran"
     }
   ],
   "referenceCitations": [
-    "Nama publikasi resmi BPS Kabupaten Kapuas Hulu / Provinsi Kalimantan Barat yang relevan",
-    "Nama publikasi resmi BPS RI / Bappeda yang relevan"
+    "Nama publikasi resmi BPS Kabupaten Kapuas Hulu / Provinsi Kalimantan Barat / SIRUSA Metadata yang relevan",
+    "Judul & media berita terkini (2025-2026) yang benar-benar relevan dari konteks berita/pencarian (bukan berita kedaluwarsa)",
+    "Publikasi BPS RI atau laporan kebijakan terkini yang relevan"
   ]
 }`;
 
     try {
+      const newsTopicQuery = `${title} ${subtitle}`.trim();
       const { parsed, groundingSources } = await runSmartAiCascade(
         systemPrompt,
         userPrompt,
         (obj) => Boolean(obj && (obj.headline || obj.roslingFactfulness)),
-        0.3
+        0.55,
+        {
+          enableWebSearch: true,
+          newsTopicQuery,
+        }
       );
 
       const recommendations = Array.isArray(parsed.mckinseyRecommendations)
@@ -523,18 +799,17 @@ Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
         ? parsed.referenceCitations
             .map((c: unknown) => sanitizeEditorialCopy(c))
             .filter(Boolean)
-            .slice(0, 3)
+            .slice(0, 4)
         : [officialNotes || 'Publikasi Resmi Badan Pusat Statistik (BPS)'];
 
-      const mergedSources: GroundingSourceLink[] =
-        groundingSources.length >= 3
-          ? groundingSources.slice(0, 3)
-          : [
-              ...groundingSources,
-              ...DEFAULT_OFFICIAL_SOURCES.filter(
-                (def) => !groundingSources.some((g) => g.url === def.url)
-              ),
-            ].slice(0, 3);
+      const freshWebSources = groundingSources.slice(0, 3);
+      const officialBackfill = DEFAULT_OFFICIAL_SOURCES.filter(
+        (def) => !freshWebSources.some((g) => g.url === def.url)
+      );
+      const mergedSources: GroundingSourceLink[] = [
+        ...freshWebSources,
+        ...officialBackfill,
+      ].slice(0, 5);
 
       res.json({
         success: true,
@@ -606,25 +881,32 @@ Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
       })
       .join('\n');
 
-    const systemPrompt = `Anda adalah jurnalis data investigatif senior sekaligus analis kebijakan pembangunan daerah untuk ruang redaksi BLINDSPOT Kabupaten Kapuas Hulu (Kalimantan Barat).
-Tugas Anda menyusun draf artikel jurnalisme data investigatif berstandar internasional: setajam investigasi The Economist / Financial Times / BBC Data Journalism dan seterstruktur riset konsultan strategi papan atas (prinsip piramida kesimpulan-utama-di-depan, dekomposisi akar masalah secara MECE, pemisahan tajam antara gejala permukaan vs penyebab struktural, serta rekomendasi kebijakan yang terukur dan realistis).
+    const currentDateLabel = new Date().toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    });
+
+    const systemPrompt = `Anda adalah jurnalis data investigatif senior sekaligus analis kebijakan pembangunan daerah untuk ruang redaksi BLINDSPOT Kabupaten Kapuas Hulu (Kalimantan Barat). Waktu sekarang: ${currentDateLabel}.
+Tugas Anda menyusun draf artikel jurnalisme data investigatif yang tajam, hidup, berakar pada realitas warga, dan seterstruktur laporan kebijakan papan atas (kesimpulan-utama-di-depan, dekomposisi akar masalah yang jernih, pemisahan tajam antara gejala permukaan vs penyebab struktural, serta pilihan kebijakan yang variatif dan realistis).
 
 ATURAN WAJIB:
 1. AKURASI ANGKA MUTLAK: Semua angka statistik dalam artikel HARUS 100% merujuk pada data indikator dan konteks perbandingan yang diberikan. Dilarang mengarang angka, tahun, atau persentase fiktif.
-2. KETAJAMAN INVESTIGATIF & KOMPARASI BENCHMARK:
-   - Bongkar paradoks, anomali, titik balik (inflection point), atau "blindspot" di balik tren data Kapuas Hulu.
-   - Bandingkan secara tajam posisi Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat, rata-rata Provinsi Kalimantan Barat, serta Nasional jika datanya tersedia, lalu jelaskan "mengapa celah itu terjadi" (structural drivers), bukan sekadar membacakan ulang angka.
-3. KEDALAMAN KEBIJAKAN & REALISME PEMDA KABUPATEN:
-   - Di Bagian 2, uraikan implikasi sosial-ekonomi riil bagi warga serta 2-3 tuas kebijakan prioritas yang realistis dalam kewenangan Pemda Kabupaten di Kalimantan (bukan proyek mustahil seperti kereta api/MRT), lengkap dengan mekanisme eksekusi dan risiko trade-off.
-   - Wajib gunakan **DTSEN (Data Tunggal Sosial dan Ekonomi Nasional)** sebagai basis data tunggal sasaran sosial-ekonomi terkini (menggantikan DTKS/Regsosek; DTKS hanya boleh disebut singkat sebagai konteks transisi historis jika relevan).
-   - Selaraskan istilah dan definisi indikator statistik dengan standar **Metadata SIRUSA BPS (https://sirusa.web.bps.go.id/metadata/)**.
-4. SUMBER REFERENSI KREDIBEL & JURNAL AKADEMIK (WAJIB):
-   - Perkuat kerangka argumen investigatif dengan rujukan empiris yang kredibel: publikasi resmi BPS (BRS, Susenas, PDRB, Metadata SIRUSA BPS), laporan lembaga riset/multilateral bereputasi (misalnya World Bank, UNDP, Bappenas, SMERU Research Institute, Kemenkeu DJPK, FAO, UNESCO), serta **jurnal akademik bereputasi** yang relevan dengan topik (misalnya *Bulletin of Indonesian Economic Studies (BIES)*, *World Development*, *Journal of Development Economics*, *Jurnal Ekonomi dan Pembangunan Indonesia (JEPI)*, *Regional Studies*, atau *Ecological Economics*).
-   - INTEGRITAS SITASI: DILARANG KERAS mengarang nomor DOI palsu, nomor halaman palsu, atau URL artikel fiktif. Cantumkan hanya institusi, publikasi resmi, dan nama jurnal akademik/kerangka riset nyata yang benar-benar relevan dengan topik indikator.
-   - Pada field "source_reference", tuliskan 3 hingga 5 rujukan kredibel yang dipisahkan dengan baris baru ("\\n"), dimulai dari sumber data resmi BPS diikuti rujukan laporan kebijakan & jurnal akademik.
+2. KETAJAMAN INVESTIGATIF, REALITAS WARGA & KOMPARASI BENCHMARK:
+   - Bongkar paradoks, anomali, pergeseran pra- vs pasca-COVID (bila seri data mencakup tahun 2019-2021), atau "blindspot" di balik tren data Kapuas Hulu.
+   - Bandingkan secara tajam posisi Kapuas Hulu terhadap kabupaten/kota pembanding di Kalimantan Barat, rata-rata Provinsi Kalimantan Barat, serta Nasional jika datanya tersedia, lalu jelaskan "mengapa celah itu terjadi" (structural drivers) dan bagaimana dampaknya benar-benar terasa di kehidupan sehari-hari warga Kapuas Hulu (harga pangan di pasar Putussibau, ongkos angkut jalan Lintas Selatan & Sungai Kapuas, penghasilan petani karet/sawit/nelayan Danau Sentarum, atau aktivitas perbatasan PLBN Badau).
+   - Kaitkan narasi dengan fenomena & berita terkini (2025-2026) yang relevan dari konteks berita/pencarian terbaru. DILARANG memakai berita lama/kedaluwarsa seolah-olah isu baru hari ini.
+3. KEDALAMAN KEBIJAKAN & ATURAN AKURAT DTSEN (ANTI-REPETISI):
+   - Di Bagian 2, uraikan implikasi sosial-ekonomi riil bagi warga serta 2-3 tuas kebijakan prioritas yang variatif dan realistis dalam kewenangan Pemda Kabupaten di Kalimantan (bukan proyek mustahil seperti kereta api/MRT), lengkap dengan mekanisme eksekusi OPD dan risiko trade-off.
+   - Fakta resmi DTSEN (Inpres No. 4 Tahun 2025): DTSEN mengintegrasikan Regsosek (BPS), DTKS (Kemensos), dan P3KE (Kemenko PMK) lewat NIK/KK Dukcapil, berisi identitas keluarga, kondisi perumahan/aset/pendidikan/pekerjaan, status bansos, serta pemeringkatan kesejahteraan Desil 1-10 (metode Proxy Means Test BPS).
+   - ATURAN KERAS DTSEN: DILARANG menyebut DTSEN jika indikator yang dibahas bersifat ekonomi makro/sektoral non-bansos (PDRB, pertumbuhan ekonomi, inflasi, produksi, perdagangan, infrastruktur). Bahkan untuk indikator kemiskinan/sosial, DTSEN TIDAK WAJIB disebut; hanya boleh disinggung MAKSIMAL 1 KALI jika menjelaskan mekanisme variabel nyatanya (misalnya verifikasi rumah tangga Desil 1-4 untuk menekan exclusion error).
+   - Selaraskan istilah dan definisi indikator statistik dengan standar Metadata SIRUSA BPS (https://sirusa.web.bps.go.id/metadata/).
+4. SUMBER REFERENSI KREDIBEL, BERITA TERKINI & JURNAL AKADEMIK (WAJIB):
+   - Perkuat argumen investigatif dengan rujukan empiris kredibel: publikasi resmi BPS (BRS, Susenas, PDRB, Metadata SIRUSA BPS), berita/fenomena aktual (2025-2026) yang relevan, laporan lembaga riset/multilateral bereputasi (World Bank, UNDP, Bappenas, SMERU, Kemenkeu DJPK), serta jurnal akademik bereputasi yang relevan (Bulletin of Indonesian Economic Studies (BIES), World Development, JEPI, Regional Studies, atau Ecological Economics).
+   - INTEGRITAS SITASI: DILARANG KERAS mengarang nomor DOI palsu, nomor halaman palsu, atau URL artikel fiktif.
+   - Pada field "source_reference", tuliskan 3 hingga 5 rujukan kredibel yang dipisahkan dengan baris baru ("\\n").
 5. GAYA BAHASA EDITORIAL:
-   - Tajam, jernih, lugas, berwibawa, tidak klise, dan bebas basa-basi birokratis.
-   - DILARANG menyebut nama tokoh/firma konsultan (Hans Rosling, Feynman, McKinsey) dan DILARANG menggunakan tanda em-dash (\u2014).
+   - Tajam, jernih, lugas, berwibawa, menggugah, tidak monoton, dan bebas basa-basi birokratis.
+   - DILARANG menyebut nama tokoh/firma konsultan (Hans Rosling, Feynman, McKinsey, Factfulness) dan DILARANG menggunakan tanda em-dash (\u2014).
 6. FORMAT STRUKTUR:
    - Pisahkan antar paragraf di dalam body_section_1_text dan body_section_2_text menggunakan "\\n\\n" (dua baris baru).
    - Kembalikan HANYA objek JSON valid berbahasa Indonesia tanpa markdown di luar JSON.`;
@@ -643,15 +925,20 @@ Susun draf artikel jurnalisme data investigatif lengkap dalam format JSON persis
   "standfirst": "Paragraf pengantar 2 kalimat tajam (maksimal 340 karakter) bergaya kesimpulan-di-depan yang langsung mengemukakan tesis investigatif dan angka kunci.",
   "key_takeaway": "Intisari fakta data & perbandingan kunci dalam 2 kalimat padat (maksimal 380 karakter) untuk kotak sorotan utama.",
   "body_section_1_heading": "Sub-judul bagian pertama yang provokatif secara analitis dan spesifik pada temuan data",
-  "body_section_1_text": "3 paragraf investigasi mendalam: (1) pembedahan tren historis & anomali angka indikator pilihan, (2) komparasi struktural Kapuas Hulu terhadap kab/kota Kalbar, Provinsi, dan Nasional, serta (3) dekomposisi akar penyebab struktural yang ditopang literatur ekonomi/sosial kredibel. Pisahkan tiap paragraf dengan \\n\\n.",
+  "body_section_1_text": "3 paragraf investigasi mendalam: (1) pembedahan tren historis, dampak pra- vs pasca-COVID (bila ada), & anomali angka indikator pilihan, (2) komparasi struktural Kapuas Hulu terhadap kab/kota Kalbar, Provinsi, dan Nasional yang dikaitkan dengan fenomena/berita terkini 2025-2026, serta (3) dekomposisi akar penyebab struktural yang terasa nyata di masyarakat. Pisahkan tiap paragraf dengan \\n\\n.",
   "pull_quote": "Satu kalimat kutipan analitis yang tajam, bernas, dan mudah diingat pembaca (maksimal 240 karakter, tanpa tanda petik di awal/akhir).",
   "body_section_2_heading": "Sub-judul bagian kedua tentang implikasi struktural dan pilihan kebijakan berbasis bukti",
-  "body_section_2_text": "2 hingga 3 paragraf analisis tajam mengenai: (1) implikasi nyata bagi rumah tangga & pelaku ekonomi Kapuas Hulu termasuk risiko blindspot ke depan, dan (2) tuas kebijakan prioritas yang realistis bagi Pemda Kabupaten (selaras kewenangan daerah, DTSEN, dan efisiensi fiskal) beserta indikator keberhasilannya. Pisahkan tiap paragraf dengan \\n\\n.",
-  "source_reference": "Daftar 3-5 sumber rujukan kredibel dipisahkan dengan \\n (wajib mencakup: 1) Publikasi resmi BPS / SIRUSA Metadata terkait indikator, 2) Laporan riset lembaga kredibel seperti World Bank/UNDP/Bappenas/SMERU, dan 3) Rujukan jurnal akademik relevan seperti BIES/World Development/JEPI/Regional Studies tanpa mengarang DOI/URL palsu).",
+  "body_section_2_text": "2 hingga 3 paragraf analisis tajam mengenai: (1) implikasi nyata bagi rumah tangga, pasar, & pelaku ekonomi Kapuas Hulu termasuk risiko blindspot ke depan, dan (2) tuas kebijakan prioritas yang variatif dan realistis bagi OPD Pemda Kabupaten beserta indikator keberhasilannya (JANGAN memaksakan penyebutan DTSEN bila tidak relevan). Pisahkan tiap paragraf dengan \\n\\n.",
+  "source_reference": "Daftar 3-5 sumber rujukan kredibel dipisahkan dengan \\n (mencakup publikasi resmi BPS / SIRUSA Metadata, berita/isu terkini 2025-2026 yang relevan, laporan riset lembaga kredibel, atau jurnal akademik relevan tanpa mengarang DOI/URL palsu).",
   "read_time": "5 menit baca"
 }`;
 
     try {
+      const newsTopicQuery = `${rawIndicators
+        .slice(0, 2)
+        .map((i: any) => clampString(i?.name, 70))
+        .join(' ')} ${focusTopic}`.trim();
+
       const { parsed } = await runSmartAiCascade(
         systemPrompt,
         userPrompt,
@@ -662,7 +949,11 @@ Susun draf artikel jurnalisme data investigatif lengkap dalam format JSON persis
               obj.title.trim().length > 4 &&
               typeof obj.body_section_1_text === 'string'
           ),
-        0.4
+        0.5,
+        {
+          enableWebSearch: true,
+          newsTopicQuery,
+        }
       );
 
       const allowedCategories = new Set([

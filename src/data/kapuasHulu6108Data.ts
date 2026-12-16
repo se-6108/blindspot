@@ -1289,8 +1289,8 @@ export const REGION_COLOR_PALETTE: Record<
     code: '6109',
     shortName: 'Kab. Sekadau',
     fullName: 'Kabupaten Sekadau',
-    hex: '#0891B2', // Deep Cyan
-    badgeBg: 'rgba(8, 145, 178, 0.14)',
+    hex: '#64748B', // Cool Slate Steel (high contrast vs Sky Blue Kapuas Hulu)
+    badgeBg: 'rgba(100, 116, 139, 0.16)',
   },
   '6105': {
     code: '6105',
@@ -1338,8 +1338,8 @@ export const REGION_COLOR_PALETTE: Record<
     code: '6102',
     shortName: 'Kab. Bengkayang',
     fullName: 'Kabupaten Bengkayang',
-    hex: '#06B6D4', // Turquoise Aqua
-    badgeBg: 'rgba(6, 182, 212, 0.14)',
+    hex: '#DB2777', // Vibrant Berry Pink (high contrast vs Sky Blue & Slate)
+    badgeBg: 'rgba(219, 39, 119, 0.14)',
   },
   '6101': {
     code: '6101',

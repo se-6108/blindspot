@@ -11,6 +11,7 @@ interface CustomDropdownProps {
   value: string;
   options: DropdownOption[];
   onChange: (value: string) => void;
+  placeholder?: string;
   icon?: React.ReactNode;
   ariaLabel?: string;
   className?: string;
@@ -21,6 +22,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
   value,
   options,
   onChange,
+  placeholder,
   icon,
   ariaLabel,
   className = '',
@@ -30,7 +32,8 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const selectedOption =
-    options.find((opt) => opt.value === value) || options[0];
+    options.find((opt) => opt.value === value) ||
+    (placeholder ? undefined : options[0]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -71,7 +74,15 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
       >
         <span className="inline-flex items-center gap-2 truncate">
           {icon && <span className="shrink-0">{icon}</span>}
-          <span className="truncate">{selectedOption?.label}</span>
+          <span
+            className={`truncate ${
+              !selectedOption && placeholder
+                ? 'text-neutral-400 dark:text-slate-400 font-medium'
+                : ''
+            }`}
+          >
+            {selectedOption?.label || placeholder || ''}
+          </span>
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-neutral-500 dark:text-slate-400 shrink-0 transition-transform duration-200 ${

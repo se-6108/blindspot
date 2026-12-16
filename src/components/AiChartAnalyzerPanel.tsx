@@ -246,13 +246,13 @@ export const AiChartAnalyzerPanel: React.FC<AiChartAnalyzerPanelProps> = ({
             </section>
           </div>
 
-          {/* Sources Footer (Lampiran 3): Citation Text Above, Full Untruncated Blue Chips on Dedicated New Row Below */}
+          {/* Sources Footer: Citation Text Above, Full Untruncated Chips (News + BPS) Below */}
           <div className="pt-4 border-t border-neutral-200/80 dark:border-slate-800 space-y-2.5 text-xs">
             <div className="flex items-start gap-2 text-neutral-600 dark:text-slate-300 leading-relaxed">
               <BookOpen className="w-3.5 h-3.5 text-[#0284C7] dark:text-sky-400 shrink-0 mt-0.5" />
               <div>
                 <span className="font-bold text-[#141414] dark:text-white">
-                  Rujukan Data:{' '}
+                  Rujukan Data &amp; Berita Terkini:{' '}
                 </span>
                 <span>{analysis.referenceCitations.join(' · ')}</span>
               </div>
@@ -260,7 +260,7 @@ export const AiChartAnalyzerPanel: React.FC<AiChartAnalyzerPanelProps> = ({
 
             {analysis.groundingSources && analysis.groundingSources.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {analysis.groundingSources.slice(0, 3).map((src, i) => (
+                {analysis.groundingSources.slice(0, 5).map((src, i) => (
                   <a
                     key={i}
                     href={src.url}
