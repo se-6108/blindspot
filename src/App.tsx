@@ -244,10 +244,10 @@ type NavViewId = 'cards' | 'trend' | 'benchmark' | 'canvas' | 'articles';
 
 const NAV_ITEMS: { id: NavViewId; label: string }[] = [
   { id: 'cards', label: 'Indikator Utama' },
-  { id: 'trend', label: 'Eksplorasi Tren' },
-  { id: 'benchmark', label: 'Perbandingan Wilayah' },
-  { id: 'canvas', label: 'Animasi Tren' },
-  { id: 'articles', label: 'Artikel' },
+  { id: 'trend', label: 'Eksplorasi Kapuas Hulu' },
+  { id: 'benchmark', label: 'Perbandingan Antar-Wilayah' },
+  { id: 'canvas', label: 'Lab Analisis' },
+  { id: 'articles', label: 'Artikel Ringan' },
 ];
 
 /**
@@ -1477,7 +1477,7 @@ function BlindspotDashboard() {
       // ignore storage error
     }
     showToast(
-      `Matriks perbandingan & Animasi Tren diperbarui (${matchedToPersist.length} wilayah, mode lokal).`
+      `Matriks perbandingan & Lab Analisis diperbarui (${matchedToPersist.length} wilayah, mode lokal).`
     );
   };
 

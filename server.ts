@@ -1217,10 +1217,10 @@ Susun draf artikel jurnalisme data investigatif lengkap dalam format JSON persis
     if (!ai) return [];
 
     const prompt = `Lakukan pencarian Google Search pada situs resmi Badan Pusat Statistik (kapuashulukab.bps.go.id, kalbar.bps.go.id, bps.go.id, dan Berita Resmi Statistik) untuk:
-- Indikator: ${indicatorName}
+- Kata kunci pencarian utama BPS (PRIORITAS): ${customQuery.trim() || indicatorName}
+- Nama indikator target: ${indicatorName}
 - Wilayah fokus: ${regionFocus}
 - Tahun target: ${targetYear}
-${customQuery ? `- Kata kunci tambahan: ${customQuery}` : ''}
 
 Tuliskan fakta angka resmi BPS yang BENAR-BENAR ditemukan pada hasil pencarian untuk tahun ${targetYear} (jika tahun ${targetYear} belum dirilis oleh BPS, nyatakan secara eksplisit bahwa data ${targetYear} belum tersedia/belum dirilis, lalu sebutkan angka resmi tahun terakhir yang tersedia seperti 2024 atau 2025). Sertakan nama wilayah, tahun rilis, angka eksak sesuai tabel/BRS BPS, satuan, dan judul publikasi BPS-nya. Dilarang mengarang atau memperkirakan angka.`;
 
@@ -1297,12 +1297,13 @@ Tuliskan fakta angka resmi BPS yang BENAR-BENAR ditemukan pada hasil pencarian u
     if (!groqKey || groqKey === 'MY_GROQ_API_KEY') return [];
 
     const coreIndicator = indicatorName.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    const effectiveKeyword = customQuery.trim() || coreIndicator;
     const searchModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
     const queryPrompt = `Cari ANGKA STATISTIK RESMI BPS menggunakan browser_search untuk:
-- Indikator: ${coreIndicator} (${indicatorName})
+- Kata kunci pencarian utama BPS (PRIORITAS): ${effectiveKeyword}
+- Nama indikator target: ${coreIndicator} (${indicatorName})
 - Wilayah: ${regionFocus}
 - Tahun target: ${targetYear}
-${customQuery ? `- Kata kunci tambahan: ${customQuery}` : ''}
 
 ATURAN PENCARIAN:
 1. Cari Berita Resmi Statistik (BRS / pressrelease) BPS atau ringkasan angka resmi BPS (kapuashulukab.bps.go.id, kalbar.bps.go.id, bps.go.id, atau media nasional/Databoks yang mengutip rilis resmi BPS) yang MENAMPILKAN ANGKA EKSAK (mis. persen, poin, indeks, tahun) untuk tahun ${targetYear}. Hindari hanya mengutip halaman katalog buku tanpa angka.
@@ -1530,6 +1531,7 @@ Kembalikan HANYA JSON valid:
     const coreInd = cleanInd.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim() || cleanInd;
     const cleanReg = regionFocus.replace(/[^\w\s()\-.,]/g, ' ').trim();
     const cleanCustom = customQuery.replace(/[^\w\s()\-.,]/g, ' ').trim();
+    const primarySearchTerm = cleanCustom || coreInd;
 
     // Build clean, concise per-region RSS queries (strips "Kabupaten "/"Provinsi " for broader BPS/news headline matches)
     const normalizeRegionForSearch = (name: string) =>
@@ -1549,16 +1551,16 @@ Kembalikan HANYA JSON valid:
     // Multi-retriever Stage 1:
     // 1) Gemini Google Search Grounding (live Google Search index with official bps.go.id chunks)
     // 2) Groq browser_search (gpt-oss-120b/20b native web browsing targeting BRS/pressrelease numbers)
-    // 3) Per-region Google News Indonesia RSS (fast Indonesian BPS & Databoks/Antara press releases)
-    // 4) DuckDuckGo HTML passive fallback
+    // 3) DuckDuckGo HTML passive fallback
+    // 4) Per-region Google News Indonesia RSS (fast Indonesian BPS & Databoks/Antara press releases)
     const [geminiResults, groqBrowserResults, ddgPrimary, ...rssBatches] = await Promise.all([
       searchWithGeminiGoogleSearch(cleanInd, cleanReg, targetYear, cleanCustom),
       searchWithGroqBrowserSearch(cleanInd, cleanReg, targetYear, cleanCustom),
       searchDuckDuckGoHtml(
-        `site:bps.go.id "${coreInd}" "${cleanReg}" ${targetYear} ${cleanCustom}`.trim()
+        `site:bps.go.id "${primarySearchTerm}" "${cleanReg}" ${targetYear}`.trim()
       ),
       ...rssRegionTargets.map((reg) =>
-        searchGoogleNewsIdRss(`${coreInd} ${reg} BPS ${targetYear} ${cleanCustom}`.trim())
+        searchGoogleNewsIdRss(`${primarySearchTerm} ${reg} BPS ${targetYear}`.trim())
       ),
     ]);
 
@@ -2046,6 +2048,7 @@ Kembalikan HANYA JSON valid:
       const [bpsApiResult, webEvidence] = await Promise.all([
         queryOfficialBpsWebApi({
           indicatorName,
+          customKeyword: customQuery,
           targetYear: primaryTargetYear,
           targetYears: effectiveYears,
           regions: normalizedRegions,
@@ -2461,6 +2464,7 @@ Kembalikan HANYA objek JSON valid:
       const [bpsApiResult, webEvidence] = await Promise.all([
         queryOfficialBpsWebApi({
           indicatorName,
+          customKeyword: customQuery,
           targetYear,
           regions: [{ code: regionCode, name: regionName }],
         }),

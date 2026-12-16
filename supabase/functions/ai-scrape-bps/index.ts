@@ -296,11 +296,12 @@ async function searchWithGroqBrowserSearch(
   if (!groqKey || groqKey === 'MY_GROQ_API_KEY') return [];
 
   const coreIndicator = indicatorName.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  const effectiveKeyword = customQuery.trim() || coreIndicator;
   const queryPrompt = `Cari ANGKA STATISTIK RESMI BPS menggunakan browser_search untuk:
-- Indikator: ${coreIndicator} (${indicatorName})
+- Kata kunci pencarian utama BPS (PRIORITAS): ${effectiveKeyword}
+- Nama indikator target: ${coreIndicator} (${indicatorName})
 - Wilayah: ${regionFocus}
 - Tahun target: ${targetYear}
-${customQuery ? `- Kata kunci tambahan: ${customQuery}` : ''}
 
 Kembalikan HANYA JSON valid:
 {
@@ -370,6 +371,7 @@ async function fetchLiveBpsEvidence(
   const coreInd = cleanInd.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim() || cleanInd;
   const cleanReg = regionFocus.replace(/[^\w\s()\-.,]/g, ' ').trim();
   const cleanCustom = customQuery.replace(/[^\w\s()\-.,]/g, ' ').trim();
+  const primarySearchTerm = cleanCustom || coreInd;
 
   const normalizeRegionForSearch = (name: string) =>
     name.replace(/^(Kabupaten|Kota|Provinsi)\s+/i, '').replace(/[^\w\s\-]/g, ' ').trim();
@@ -381,7 +383,7 @@ async function fetchLiveBpsEvidence(
   const [groqResults, ...rssBatches] = await Promise.all([
     searchWithGroqBrowserSearch(cleanInd, cleanReg, targetYear, cleanCustom),
     ...rssRegionTargets.map((reg) =>
-      searchGoogleNewsIdRss(`${coreInd} ${reg} BPS ${targetYear} ${cleanCustom}`.trim())
+      searchGoogleNewsIdRss(`${primarySearchTerm} ${reg} BPS ${targetYear}`.trim())
     ),
   ]);
 
@@ -450,6 +452,7 @@ async function handleBulkScrapeData(body: any, corsHeaders: Record<string, strin
   const [bpsApiResult, webEvidence] = await Promise.all([
     queryOfficialBpsWebApi({
       indicatorName,
+      customKeyword: customQuery,
       targetYear: primaryTargetYear,
       targetYears: effectiveYears,
       regions: normalizedRegions,
@@ -785,6 +788,7 @@ async function handleScrapeNewIndicator(body: any, corsHeaders: Record<string, s
   const [bpsApiResult, webEvidence] = await Promise.all([
     queryOfficialBpsWebApi({
       indicatorName,
+      customKeyword: customQuery,
       targetYear,
       regions: [{ code: regionCode, name: regionName }],
     }),

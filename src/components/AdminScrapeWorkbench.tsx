@@ -44,6 +44,7 @@ interface AdminScrapeWorkbenchProps {
 
 type AuditFilterTab = 'all' | 'high' | 'warning' | 'unavailable';
 type PeriodMode = 'single' | 'range';
+const SCRAPE_CUSTOM_KEYWORD_STORAGE_KEY = 'blindspot_scrape_custom_keywords_v1';
 
 function highlightNumberInSnippet(snippet: string, valueStr: string): React.ReactNode {
   if (!snippet) return <span className="italic text-neutral-400">Tidak ada cuplikan teks.</span>;
@@ -306,7 +307,20 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
   const [targetYear, setTargetYear] = useState<string>('2026');
   const [startYear, setStartYear] = useState<string>('2022');
   const [endYear, setEndYear] = useState<string>('2026');
-  const [customQuery, setCustomQuery] = useState<string>('');
+  const [customKeywordsByStatId, setCustomKeywordsByStatId] = useState<
+    Record<string, string>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem(SCRAPE_CUSTOM_KEYWORD_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
   const [scopeMode, setScopeMode] = useState<'core3' | 'kalbar16'>('core3');
   const [isScraping, setIsScraping] = useState<boolean>(false);
   const [scrapeStageLabel, setScrapeStageLabel] = useState<string>('');
@@ -336,6 +350,29 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
       scrapeTargets[0],
     [scrapeTargets, selectedStatId]
   );
+
+  const activeStatKey = activeTarget?.statistic_id || selectedStatId;
+  const customQuery = customKeywordsByStatId[activeStatKey] ?? '';
+
+  const setCustomQuery = (nextVal: string) => {
+    setCustomKeywordsByStatId((prev) => {
+      const next = { ...prev };
+      if (nextVal.trim() === '' && nextVal === '') {
+        delete next[activeStatKey];
+      } else {
+        next[activeStatKey] = nextVal;
+      }
+      try {
+        window.localStorage.setItem(
+          SCRAPE_CUSTOM_KEYWORD_STORAGE_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const effectiveYears = useMemo(
     () => buildYearList(periodMode, targetYear, startYear, endYear),
@@ -762,132 +799,167 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
         )}
 
         {/* Scrape Parameter Inputs (Non-sticky, clean rounded dropdowns matching active DB indicators) */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-          <div className="md:col-span-4">
-            <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
-              Pilih Indikator ({scrapeTargets.length} aktif di DB)
-            </label>
-            <CustomDropdown
-              value={activeTarget?.statistic_id || selectedStatId}
-              options={indicatorSelectOptions}
-              onChange={(val) => setSelectedStatId(val)}
-              ariaLabel="Pilih Indikator untuk Scrape BPS"
-              icon={<Database className="w-3.5 h-3.5 text-[#0284C7]" />}
-              className="w-full"
-              menuWidthClass="w-full min-w-[300px]"
-            />
-          </div>
-
-          <div className="md:col-span-3">
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-extrabold text-neutral-800 dark:text-slate-200 flex items-center gap-1">
-                <CalendarRange className="w-3.5 h-3.5 text-[#0284C7]" />
-                <span>Periode Tahun</span>
+        <div className="space-y-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+            <div className="md:col-span-5">
+              <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
+                Pilih Indikator ({scrapeTargets.length} aktif di DB)
               </label>
-              <div className="inline-flex rounded-lg bg-neutral-100 dark:bg-slate-800 p-0.5 text-[10px] font-extrabold">
-                <button
-                  type="button"
-                  onClick={() => setPeriodMode('single')}
-                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
-                    periodMode === 'single'
-                      ? 'bg-white dark:bg-slate-900 text-[#0284C7] shadow-2xs'
-                      : 'text-neutral-500 dark:text-slate-400'
-                  }`}
-                >
-                  1 Tahun
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriodMode('range')}
-                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
-                    periodMode === 'range'
-                      ? 'bg-white dark:bg-slate-900 text-[#0284C7] shadow-2xs'
-                      : 'text-neutral-500 dark:text-slate-400'
-                  }`}
-                >
-                  Multi-Tahun
-                </button>
-              </div>
+              <CustomDropdown
+                value={activeTarget?.statistic_id || selectedStatId}
+                options={indicatorSelectOptions}
+                onChange={(val) => setSelectedStatId(val)}
+                ariaLabel="Pilih Indikator untuk Scrape BPS"
+                icon={<Database className="w-3.5 h-3.5 text-[#0284C7]" />}
+                className="w-full"
+                menuWidthClass="w-full min-w-[300px]"
+              />
             </div>
 
-            {periodMode === 'single' ? (
+            <div className="md:col-span-4">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-extrabold text-neutral-800 dark:text-slate-200 flex items-center gap-1">
+                  <CalendarRange className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>Periode Tahun</span>
+                </label>
+                <div className="inline-flex rounded-lg bg-neutral-100 dark:bg-slate-800 p-0.5 text-[10px] font-extrabold">
+                  <button
+                    type="button"
+                    onClick={() => setPeriodMode('single')}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      periodMode === 'single'
+                        ? 'bg-white dark:bg-slate-900 text-[#0284C7] shadow-2xs'
+                        : 'text-neutral-500 dark:text-slate-400'
+                    }`}
+                  >
+                    1 Tahun
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPeriodMode('range')}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      periodMode === 'range'
+                        ? 'bg-white dark:bg-slate-900 text-[#0284C7] shadow-2xs'
+                        : 'text-neutral-500 dark:text-slate-400'
+                    }`}
+                  >
+                    Multi-Tahun
+                  </button>
+                </div>
+              </div>
+
+              {periodMode === 'single' ? (
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={targetYear}
+                  onChange={(e) => setTargetYear(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="2026"
+                  className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-mono-tabular font-extrabold text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
+                />
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={startYear}
+                    onChange={(e) => setStartYear(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="2022"
+                    className="w-full px-2.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-mono-tabular font-extrabold text-[#141414] dark:text-white text-center focus:outline-none focus:border-[#0284C7]"
+                  />
+                  <span className="text-xs font-bold text-neutral-400">s/d</span>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={endYear}
+                    onChange={(e) => setEndYear(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="2026"
+                    className="w-full px-2.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-mono-tabular font-extrabold text-[#141414] dark:text-white text-center focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="md:col-span-3">
+              <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
+                Cakupan Wilayah
+              </label>
+              <CustomDropdown
+                value={scopeMode}
+                options={scopeOptions}
+                onChange={(val) => setScopeMode(val as 'core3' | 'kalbar16')}
+                ariaLabel="Pilih Cakupan Wilayah Scrape"
+                className="w-full"
+                menuWidthClass="w-full min-w-[260px]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
+            <div className="md:col-span-9 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-extrabold text-neutral-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>Kata Kunci Kustom Pencarian BPS (Web API &amp; Situs BPS)</span>
+                </label>
+                {customQuery.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomQuery('')}
+                    className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    Reset ke nama DB
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
-                maxLength={4}
-                value={targetYear}
-                onChange={(e) => setTargetYear(e.target.value.replace(/[^\d]/g, ''))}
-                placeholder="2026"
-                className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-mono-tabular font-extrabold text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
+                value={customQuery}
+                onChange={(e) => setCustomQuery(e.target.value)}
+                placeholder={`Opsional — isi jika istilah di Web API/situs BPS berbeda dari "${activeTarget?.title || 'nama DB'}", mis. Garis Kemiskinan`}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-semibold text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
               />
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={startYear}
-                  onChange={(e) => setStartYear(e.target.value.replace(/[^\d]/g, ''))}
-                  placeholder="2022"
-                  className="w-full px-2.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-mono-tabular font-extrabold text-[#141414] dark:text-white text-center focus:outline-none focus:border-[#0284C7]"
-                />
-                <span className="text-xs font-bold text-neutral-400">s/d</span>
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={endYear}
-                  onChange={(e) => setEndYear(e.target.value.replace(/[^\d]/g, ''))}
-                  placeholder="2026"
-                  className="w-full px-2.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm font-mono-tabular font-extrabold text-[#141414] dark:text-white text-center focus:outline-none focus:border-[#0284C7]"
-                />
-              </div>
-            )}
-          </div>
+              <p className="text-[11px] text-neutral-500 dark:text-slate-400">
+                {customQuery.trim() ? (
+                  <>
+                    Aktif memprioritaskan kata kunci{' '}
+                    <strong className="text-[#0284C7] dark:text-sky-400">
+                      &ldquo;{customQuery.trim()}&rdquo;
+                    </strong>{' '}
+                    untuk Web API BPS &amp; situs bps.go.id (tersimpan otomatis per indikator).
+                  </>
+                ) : (
+                  <>
+                    Kosong = memakai istilah default DB:{' '}
+                    <strong className="text-neutral-700 dark:text-slate-200">
+                      &ldquo;{activeTarget?.title || ''}&rdquo;
+                    </strong>
+                    . Isi kolom ini bila judul tabel di Web API atau situs BPS berbeda.
+                  </>
+                )}
+              </p>
+            </div>
 
-          <div className="md:col-span-2">
-            <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
-              Cakupan Wilayah
-            </label>
-            <CustomDropdown
-              value={scopeMode}
-              options={scopeOptions}
-              onChange={(val) => setScopeMode(val as 'core3' | 'kalbar16')}
-              ariaLabel="Pilih Cakupan Wilayah Scrape"
-              className="w-full"
-              menuWidthClass="w-full min-w-[260px]"
-            />
-          </div>
-
-          <div className="md:col-span-1">
-            <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5 truncate">
-              Filter Kata
-            </label>
-            <input
-              type="text"
-              value={customQuery}
-              onChange={(e) => setCustomQuery(e.target.value)}
-              placeholder="BRS"
-              className="w-full px-2.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
-            />
-          </div>
-
-          <div className="md:col-span-2">
-            <button
-              type="button"
-              onClick={handleRunBpsScraper}
-              disabled={isScraping}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {isScraping ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Memeriksa...</span>
-                </>
-              ) : (
-                <>
-                  <Search className="w-4 h-4" />
-                  <span>Scrape {periodRangeLabel}</span>
-                </>
-              )}
-            </button>
+            <div className="md:col-span-3 md:pt-5">
+              <button
+                type="button"
+                onClick={handleRunBpsScraper}
+                disabled={isScraping}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {isScraping ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Memeriksa...</span>
+                  </>
+                ) : (
+                  <>
+                    <Search className="w-4 h-4" />
+                    <span>Scrape {periodRangeLabel}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
 

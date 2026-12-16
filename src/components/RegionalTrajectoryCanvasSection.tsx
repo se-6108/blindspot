@@ -1140,10 +1140,12 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           inspectedYearIdx
         );
         let prevVal: number | null = null;
+        let prevYearUsed: string | null = null;
         if (res1) {
           for (let i = res1.usedIdx - 1; i >= 0; i--) {
             if (s.values[i] !== null) {
               prevVal = s.values[i];
+              prevYearUsed = timelineYears[i] || null;
               break;
             }
           }
@@ -1154,6 +1156,8 @@ export const RegionalTrajectoryCanvasSection: React.FC<
         // Optional Indicator 2 value & delta for the same region
         let val2: number | null = null;
         let delta2: number | null = null;
+        let yearUsed2 = '';
+        let prevYearUsed2: string | null = null;
         if (activeMetric2) {
           const s2 = map2.get(s.code);
           if (s2) {
@@ -1164,9 +1168,11 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             );
             if (res2) {
               val2 = res2.val;
+              yearUsed2 = res2.yearUsed;
               for (let i = res2.usedIdx - 1; i >= 0; i--) {
                 if (s2.values[i] !== null) {
                   delta2 = res2.val - (s2.values[i] as number);
+                  prevYearUsed2 = timelineYears[i] || null;
                   break;
                 }
               }
@@ -1178,8 +1184,11 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           ...s,
           val: res1 ? res1.val : null,
           yearUsed: res1 ? res1.yearUsed : '',
+          prevYearUsed,
           delta,
           val2,
+          yearUsed2,
+          prevYearUsed2,
           delta2,
         };
       })
@@ -1343,8 +1352,8 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
     onShowToast?.(
       includeAiInPng && canvasAiAnalysis
-        ? `PNG HD Animasi Tren + Analisis AI diunduh (${activeYearLabel}).`
-        : `PNG HD Animasi Tren diunduh (${activeYearLabel}).`
+        ? `PNG HD Lab Analisis + Analisis AI diunduh (${activeYearLabel}).`
+        : `PNG HD Lab Analisis diunduh (${activeYearLabel}).`
     );
   };
 
@@ -1375,7 +1384,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider text-[#0284C7] dark:text-sky-400">
               <Layers className="w-3.5 h-3.5" />
-              <span>Animasi Tren Lintas Wilayah &amp; Dual Indikator</span>
+              <span>Lab Analisis Lintas Wilayah &amp; Dual Indikator</span>
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold text-[#141414] dark:text-white tracking-tight">
               Bandingkan Pergerakan Antar Daerah hingga 2 Indikator Sekaligus
@@ -1450,7 +1459,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                     setSelectedStatId2(null);
                   }
                 }}
-                ariaLabel="Pilih Indikator Utama Animasi Tren"
+                ariaLabel="Pilih Indikator Utama Lab Analisis"
                 icon={<TrendingUp className="w-3.5 h-3.5 text-[#0284C7]" />}
                 className="flex-1 min-w-0"
                 menuWidthClass="w-full min-w-[280px]"
@@ -2723,90 +2732,169 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {rankedAtInspectedYear.map((row, idx) => {
-                const connotation =
+                const connotation1 =
                   row.delta !== null
                     ? evaluateChangeConnotation(
                         row.delta,
                         activeMetric.direction_semantics
                       )
                     : null;
+                const connotation2 =
+                  activeMetric2 && row.delta2 !== null
+                    ? evaluateChangeConnotation(
+                        row.delta2,
+                        activeMetric2.direction_semantics
+                      )
+                    : null;
+
                 return (
                   <div
                     key={row.code}
-                    className={`rounded-2xl p-3.5 border transition-all ${
+                    className={`rounded-2xl p-3.5 border transition-all flex flex-col justify-between gap-2.5 ${
                       row.isPrimary
                         ? 'bg-sky-50/80 dark:bg-sky-950/40 border-sky-300 dark:border-sky-700 shadow-xs'
                         : 'bg-[#F8FAFC] dark:bg-slate-900/70 border-neutral-200/90 dark:border-slate-800'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: row.hex }}
-                        />
-                        <span>
-                          #{idx + 1} · {row.level}
-                        </span>
-                      </span>
-                      <span className="text-[10px] font-mono-tabular font-bold text-neutral-400 dark:text-slate-500">
-                        {row.yearUsed}
-                      </span>
-                    </div>
-
-                    <div className="text-xs font-extrabold text-[#141414] dark:text-white truncate">
-                      {row.fullName}
-                    </div>
-
-                    <div className="mt-2 flex items-baseline justify-between gap-2">
-                      <div className="flex items-baseline gap-1">
-                        <span
-                          className="text-xl font-black font-mono-tabular"
-                          style={{
-                            color: row.isPrimary ? row.hex : undefined,
-                          }}
-                        >
-                          {fmtVal(row.val as number)}
-                        </span>
-                        <span className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400">
-                          {activeMetric.unit}
-                        </span>
-                      </div>
-
-                      {row.delta !== null && (
-                        <span
-                          className={`inline-flex items-center gap-0.5 text-[11px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md ${
-                            connotation?.isFavorable
-                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                              : connotation?.isUnfavorable
-                              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                              : 'bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {row.delta >= 0 ? (
-                            <ArrowUpRight className="w-3 h-3" />
-                          ) : (
-                            <ArrowDownRight className="w-3 h-3" />
-                          )}
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-500 dark:text-slate-400">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: row.hex }}
+                          />
                           <span>
-                            {row.delta > 0 ? '+' : ''}
-                            {fmtVal(row.delta)}
+                            #{idx + 1} · {row.level}
                           </span>
                         </span>
-                      )}
-                    </div>
-
-                    {/* Indicator 2 Discrete Value Sub-row */}
-                    {activeMetric2 && row.val2 !== null && (
-                      <div className="mt-2 pt-2 border-t border-neutral-200/75 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate text-amber-700 dark:text-amber-400 font-bold">
-                          ◆ {shortLabel2}
-                        </span>
-                        <span className="font-mono-tabular font-extrabold text-[#141414] dark:text-slate-100 shrink-0">
-                          {fmtVal2(row.val2)} {activeMetric2.unit}
+                        <span className="text-[10px] font-mono-tabular font-bold text-neutral-400 dark:text-slate-500">
+                          Tahun {row.yearUsed}
                         </span>
                       </div>
-                    )}
+
+                      <div className="text-xs font-extrabold text-[#141414] dark:text-white truncate">
+                        {row.fullName}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-neutral-200/80 dark:border-slate-800">
+                      {/* Indicator 1 Row — Equal typography size & explicit short label + YoY delta */}
+                      <div className="space-y-1">
+                        <div
+                          className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#0284C7] dark:text-sky-400"
+                          title={activeMetric.title}
+                        >
+                          <span className="truncate">● {shortLabel1}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-1 min-w-0">
+                            <span
+                              className="text-base sm:text-[17px] font-black font-mono-tabular text-[#141414] dark:text-white"
+                              style={{
+                                color: row.isPrimary ? row.hex : undefined,
+                              }}
+                            >
+                              {fmtVal(row.val as number)}
+                            </span>
+                            <span className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400 truncate">
+                              {activeMetric.unit}
+                            </span>
+                          </div>
+
+                          {row.delta !== null && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 text-[10.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md shrink-0 ${
+                                connotation1?.isFavorable
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  : connotation1?.isUnfavorable
+                                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                  : 'bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300'
+                              }`}
+                              title={
+                                row.prevYearUsed
+                                  ? `Perubahan dari tahun ${row.prevYearUsed}`
+                                  : 'Perubahan dari tahun sebelumnya'
+                              }
+                            >
+                              {row.delta >= 0 ? (
+                                <ArrowUpRight className="w-3 h-3" />
+                              ) : (
+                                <ArrowDownRight className="w-3 h-3" />
+                              )}
+                              <span>
+                                {row.delta > 0 ? '+' : ''}
+                                {fmtVal(row.delta)}
+                                {row.prevYearUsed ? ` (${row.prevYearUsed})` : ''}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Indicator 2 Row — Symmetric typography size & YoY delta */}
+                      {activeMetric2 && (
+                        <div className="pt-2 border-t border-neutral-200/75 dark:border-slate-800 space-y-1">
+                          <div
+                            className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-amber-700 dark:text-amber-400"
+                            title={activeMetric2.title}
+                          >
+                            <span className="truncate">◆ {shortLabel2}</span>
+                            {row.yearUsed2 && row.yearUsed2 !== row.yearUsed && (
+                              <span className="text-[10px] font-mono-tabular font-semibold text-neutral-400 dark:text-slate-500 shrink-0">
+                                {row.yearUsed2}
+                              </span>
+                            )}
+                          </div>
+
+                          {row.val2 !== null ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-baseline gap-1 min-w-0">
+                                <span className="text-base sm:text-[17px] font-black font-mono-tabular text-[#141414] dark:text-white">
+                                  {fmtVal2(row.val2)}
+                                </span>
+                                <span className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400 truncate">
+                                  {activeMetric2.unit}
+                                </span>
+                              </div>
+
+                              {row.delta2 !== null && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 text-[10.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md shrink-0 ${
+                                    connotation2?.isFavorable
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                      : connotation2?.isUnfavorable
+                                      ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                      : 'bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300'
+                                  }`}
+                                  title={
+                                    row.prevYearUsed2
+                                      ? `Perubahan dari tahun ${row.prevYearUsed2}`
+                                      : 'Perubahan dari tahun sebelumnya'
+                                  }
+                                >
+                                  {row.delta2 >= 0 ? (
+                                    <ArrowUpRight className="w-3 h-3" />
+                                  ) : (
+                                    <ArrowDownRight className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    {row.delta2 > 0 ? '+' : ''}
+                                    {fmtVal2(row.delta2)}
+                                    {row.prevYearUsed2
+                                      ? ` (${row.prevYearUsed2})`
+                                      : ''}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-xs italic text-neutral-400 dark:text-slate-500">
+                              Belum tersedia hingga tahun {activeYearLabel}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -2822,8 +2910,8 @@ export const RegionalTrajectoryCanvasSection: React.FC<
         contextType="regional_benchmark"
         title={
           activeMetric2
-            ? `Animasi Tren Dual Indikator: ${activeMetric.title} vs ${activeMetric2.title}`
-            : `Animasi Tren: ${activeMetric.title}`
+            ? `Lab Analisis Dual Indikator: ${activeMetric.title} vs ${activeMetric2.title}`
+            : `Lab Analisis: ${activeMetric.title}`
         }
         subtitle={`Perbandingan ${seriesData.length} wilayah terpilih (${timelineYears[0] || ''}–${activeYearLabel})`}
         unit={

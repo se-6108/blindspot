@@ -3067,16 +3067,27 @@ export function downloadMultiRegionCanvasPng(params: {
       const delta =
         valAtActive !== null && prevVal !== null ? valAtActive - prevVal : null;
 
-      // Secondary indicator value for same region at activeYear
+      // Secondary indicator value + delta for same region at activeYear
       let secValAtActive: number | null = null;
+      let secDelta: number | null = null;
       if (secondaryMetric) {
         const secSeries = secondaryMetric.series.find((ms) => ms.code === s.code);
         if (secSeries) {
+          let secUsedIdx = clampedIdx;
           secValAtActive = secSeries.values[clampedIdx] ?? null;
           if (secValAtActive === null) {
             for (let i = clampedIdx - 1; i >= 0; i--) {
               if (secSeries.values[i] !== null) {
                 secValAtActive = secSeries.values[i];
+                secUsedIdx = i;
+                break;
+              }
+            }
+          }
+          if (secValAtActive !== null) {
+            for (let i = secUsedIdx - 1; i >= 0; i--) {
+              if (secSeries.values[i] !== null) {
+                secDelta = secValAtActive - (secSeries.values[i] as number);
                 break;
               }
             }
@@ -3088,6 +3099,7 @@ export function downloadMultiRegionCanvasPng(params: {
         ...s,
         valAtActive,
         secValAtActive,
+        secDelta,
         yearUsed,
         delta,
       };
@@ -3113,7 +3125,7 @@ export function downloadMultiRegionCanvasPng(params: {
   const chartBoxH = isDual ? 465 : 425;
   const tableCols = rankedRows.length <= 4 ? Math.max(1, rankedRows.length) : 4;
   const tableRowsCount = Math.ceil(Math.min(rankedRows.length, 16) / tableCols);
-  const rankCardH = isDual ? 102 : 82;
+  const rankCardH = isDual ? 140 : 96;
   const rankGap = 12;
   const rankSectionH =
     tableRowsCount > 0
@@ -3179,8 +3191,8 @@ export function downloadMultiRegionCanvasPng(params: {
   ctx.font = '800 13px "Montserrat", sans-serif';
   ctx.fillText(
     isDual
-      ? `ANIMASI TREN DUAL INDIKATOR (DUAL SUMBU Y) · ${series.length} WILAYAH DIPILIH`
-      : `ANIMASI TREN LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
+      ? `LAB ANALISIS DUAL INDIKATOR (DUAL SUMBU Y) · ${series.length} WILAYAH DIPILIH`
+      : `LAB ANALISIS LINTAS WILAYAH & LEVEL · ${series.length} WILAYAH DIPILIH`,
     padX,
     cardY + 46
   );
@@ -3794,21 +3806,30 @@ export function downloadMultiRegionCanvasPng(params: {
       ctx.fill();
 
       ctx.fillStyle = pal.inkMuted;
-      ctx.font = '700 10.5px "Montserrat", sans-serif';
-      ctx.fillText(`#${idx + 1} · ${row.level.toUpperCase()}`, rx + 22, ry + 24);
+      ctx.font = '700 10px "Montserrat", sans-serif';
+      ctx.fillText(`#${idx + 1} · ${row.level.toUpperCase()}`, rx + 22, ry + 22);
 
       ctx.fillStyle = pal.inkPrimary;
-      ctx.font = '800 13px "Montserrat", sans-serif';
+      ctx.font = '800 12.5px "Montserrat", sans-serif';
       ctx.fillText(
         splitWrappedLines(ctx, row.shortName, colW - 36, 1)[0] || row.shortName,
         rx + 22,
-        ry + 44
+        ry + 40
       );
 
+      // Indicator 1 explicit short label + symmetric value & YoY delta
+      ctx.fillStyle = pal.accentText;
+      ctx.font = '800 10.5px "Montserrat", sans-serif';
+      ctx.fillText(`● ${shortTag1}`, rx + 22, ry + 58);
+
       ctx.fillStyle = row.isPrimary ? pal.accentText : pal.inkPrimary;
-      ctx.font = '800 17px "Montserrat", sans-serif';
+      ctx.font = '800 15.5px "Montserrat", sans-serif';
       const valStr = `${fmtVal1(row.valAtActive as number)} ${unit}`;
-      ctx.fillText(valStr, rx + 22, ry + 67);
+      ctx.fillText(
+        splitWrappedLines(ctx, valStr, row.delta !== null ? colW - 86 : colW - 36, 1)[0] || valStr,
+        rx + 22,
+        ry + 78
+      );
 
       if (row.delta !== null) {
         const sign = row.delta > 0 ? '+' : '';
@@ -3824,21 +3845,51 @@ export function downloadMultiRegionCanvasPng(params: {
           : pal.inkMuted;
         ctx.font = '700 11px "Montserrat", sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText(dText, rx + colW - 14, ry + 66);
+        ctx.fillText(dText, rx + colW - 14, ry + 78);
         ctx.textAlign = 'left';
       }
 
-      if (isDual && secondaryMetric && row.secValAtActive !== null) {
+      // Indicator 2 explicit short label + symmetric value & YoY delta
+      if (isDual && secondaryMetric) {
+        ctx.fillStyle = pal.divider;
+        ctx.fillRect(rx + 22, ry + 88, colW - 36, 1);
+
         ctx.fillStyle = isDark ? '#FBBF24' : '#B45309';
-        ctx.font = '700 11.5px "Montserrat", sans-serif';
-        const secLabel = `${shortTag2}: ${fmtVal2(
-          row.secValAtActive
-        )} ${secondaryMetric.unit}`;
-        ctx.fillText(
-          splitWrappedLines(ctx, secLabel, colW - 34, 1)[0] || secLabel,
-          rx + 22,
-          ry + 89
-        );
+        ctx.font = '800 10.5px "Montserrat", sans-serif';
+        ctx.fillText(`◆ ${shortTag2}`, rx + 22, ry + 104);
+
+        if (row.secValAtActive !== null) {
+          ctx.fillStyle = pal.inkPrimary;
+          ctx.font = '800 15.5px "Montserrat", sans-serif';
+          const secValStr = `${fmtVal2(row.secValAtActive)} ${secondaryMetric.unit}`;
+          ctx.fillText(
+            splitWrappedLines(ctx, secValStr, colW - 86, 1)[0] || secValStr,
+            rx + 22,
+            ry + 125
+          );
+
+          if (row.secDelta !== null) {
+            const sign2 = row.secDelta > 0 ? '+' : '';
+            const dText2 = `${sign2}${fmtVal2(row.secDelta)}`;
+            const connotation2 = evaluateChangeConnotation(
+              row.secDelta,
+              secondaryMetric.directionSemantics
+            );
+            ctx.fillStyle = connotation2.isFavorable
+              ? pal.favText
+              : connotation2.isUnfavorable
+              ? pal.unfavText
+              : pal.inkMuted;
+            ctx.font = '700 11px "Montserrat", sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText(dText2, rx + colW - 14, ry + 125);
+            ctx.textAlign = 'left';
+          }
+        } else {
+          ctx.fillStyle = pal.inkMuted;
+          ctx.font = '600 11px "Montserrat", sans-serif';
+          ctx.fillText('Belum tersedia', rx + 22, ry + 124);
+        }
       }
     });
 
@@ -3874,7 +3925,7 @@ export function downloadMultiRegionCanvasPng(params: {
     .slice(0, 38);
   const dualSuffix = isDual ? '_DualIndikator' : '';
   const link = document.createElement('a');
-  link.download = `Blindspot_AnimasiTren_${safeSlug}${dualSuffix}_${activeYear}_${
+  link.download = `Blindspot_LabAnalisis_${safeSlug}${dualSuffix}_${activeYear}_${
     isDark ? 'Dark' : 'Light'
   }${ai ? '_AI' : ''}_HD.png`;
   link.href = canvas.toDataURL('image/png', 1.0);

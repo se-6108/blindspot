@@ -168,13 +168,13 @@ export const NewIndicatorScrapeBar: React.FC<NewIndicatorScrapeBarProps> = ({
 
         <div className="md:col-span-3">
           <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200 mb-1.5">
-            Kata Kunci Tambahan (Opsional)
+            Kata Kunci BPS Kustom (Opsional)
           </label>
           <input
             type="text"
             value={customQuery}
             onChange={(e) => setCustomQuery(e.target.value)}
-            placeholder="mis. Sakernas / Susenas"
+            placeholder="mis. jika istilah Web API/situs BPS beda"
             className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 text-xs sm:text-sm text-[#141414] dark:text-white focus:outline-none focus:border-[#0284C7]"
           />
         </div>
@@ -200,6 +200,12 @@ export const NewIndicatorScrapeBar: React.FC<NewIndicatorScrapeBarProps> = ({
           </button>
         </div>
       </div>
+
+      <p className="text-[11px] text-neutral-500 dark:text-slate-400">
+        {customQuery.trim()
+          ? `Memprioritaskan kata kunci "${customQuery.trim()}" saat mencari di Web API BPS maupun situs bps.go.id.`
+          : 'Tips: Isi "Kata Kunci BPS Kustom" jika penamaan tabel di Web API atau situs BPS berbeda dengan nama indikator yang Anda ketik.'}
+      </p>
 
       {/* Quick year toggle */}
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-slate-400">

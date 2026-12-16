@@ -964,10 +964,17 @@ function extractUnitFromTurvarLabel(turvarLabel: string, fallbackUnit: string): 
   return fallbackUnit || '';
 }
 
-function buildBpsSearchKeywords(indicatorName: string): string[] {
-  const lower = indicatorName.toLowerCase();
-  const core = indicatorName.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+function buildBpsSearchKeywords(indicatorName: string, customKeyword = ''): string[] {
+  const customClean = customKeyword.replace(/\s+/g, ' ').trim();
+  const effectiveSource = customClean || indicatorName;
+  const lower = effectiveSource.toLowerCase();
+  const core = effectiveSource.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  const dbCore = indicatorName.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
   const candidates: string[] = [];
+
+  if (customClean) {
+    candidates.push(customClean);
+  }
 
   if (lower.includes('garis kemiskinan')) {
     candidates.push('Garis Kemiskinan', 'Kemiskinan');
@@ -1006,7 +1013,10 @@ function buildBpsSearchKeywords(indicatorName: string): string[] {
   if (core && !candidates.some((c) => c.toLowerCase() === core.toLowerCase())) {
     candidates.push(core);
   }
-  return candidates.slice(0, 2);
+  if (dbCore && !candidates.some((c) => c.toLowerCase() === dbCore.toLowerCase())) {
+    candidates.push(dbCore);
+  }
+  return Array.from(new Set(candidates.map((c) => c.trim()).filter(Boolean))).slice(0, 3);
 }
 
 type SemanticMetricProfile =
@@ -1072,12 +1082,14 @@ function detectSemanticProfile(text: string): SemanticMetricProfile {
  * Strict semantic compatibility gate between requested indicator and candidate BPS table title / label.
  * Returns true if the candidate is a DIFFERENT metric (e.g., P1/P2/Garis Kemiskinan/Jumlah when P0 is requested).
  */
-function hasHardMetricMismatch(indicatorName: string, candidateText: string): boolean {
-  const ind = indicatorName.toLowerCase();
+function hasHardMetricMismatch(indicatorName: string, candidateText: string, customKeyword = ''): boolean {
+  const combinedInd = `${indicatorName} ${customKeyword}`.toLowerCase();
   const cand = candidateText.toLowerCase();
-  const targetProfile = detectSemanticProfile(indicatorName);
+  const customProf = customKeyword ? detectSemanticProfile(customKeyword) : 'generic';
+  const targetProfile =
+    customProf !== 'generic' ? customProf : detectSemanticProfile(indicatorName);
 
-  // Reject specialized subset tables unless explicitly requested by user
+  // Reject specialized subset tables unless explicitly requested by user in DB name or customKeyword
   const nicheSubsets = [
     'daerah tertinggal',
     'kabupaten tertinggal',
@@ -1092,7 +1104,7 @@ function hasHardMetricMismatch(indicatorName: string, candidateText: string): bo
     'menurut golongan pengeluaran',
   ];
   for (const niche of nicheSubsets) {
-    if (cand.includes(niche) && !ind.includes(niche)) {
+    if (cand.includes(niche) && !combinedInd.includes(niche)) {
       return true;
     }
   }
@@ -1178,26 +1190,36 @@ function hasHardMetricMismatch(indicatorName: string, candidateText: string): bo
 function scoreVariableTitleMatch(
   indicatorName: string,
   candidateTitle: string,
-  domain = ''
+  domain = '',
+  customKeyword = ''
 ): number {
-  if (hasHardMetricMismatch(indicatorName, candidateTitle)) {
+  if (hasHardMetricMismatch(indicatorName, candidateTitle, customKeyword)) {
     return -100;
   }
 
-  const targetTokens = normalizeTextForMatch(indicatorName)
-    .split(' ')
-    .filter((t) => t.length >= 3 && !['dan', 'yang', 'atau', 'dari', 'untuk', 'tahun'].includes(t));
   const candLower = normalizeTextForMatch(candidateTitle);
-  if (targetTokens.length === 0 || !candLower) return 0;
+  if (!candLower) return 0;
 
-  let hits = 0;
-  for (const tok of targetTokens) {
-    if (candLower.includes(tok)) hits++;
-  }
-  let score = hits / targetTokens.length;
+  const tokenScore = (sourceStr: string) => {
+    const toks = normalizeTextForMatch(sourceStr)
+      .split(' ')
+      .filter((t) => t.length >= 2 && !['dan', 'yang', 'atau', 'dari', 'untuk', 'tahun'].includes(t));
+    if (toks.length === 0) return 0;
+    let hits = 0;
+    for (const tok of toks) {
+      if (candLower.includes(tok)) hits++;
+    }
+    return hits / toks.length;
+  };
 
-  const indLower = indicatorName.toLowerCase();
-  const targetProfile = detectSemanticProfile(indicatorName);
+  const baseScore = tokenScore(indicatorName);
+  const customScore = customKeyword.trim() ? tokenScore(customKeyword) + 0.15 : 0;
+  let score = Math.max(baseScore, customScore);
+
+  const indLower = `${indicatorName} ${customKeyword}`.toLowerCase();
+  const customProf = customKeyword ? detectSemanticProfile(customKeyword) : 'generic';
+  const targetProfile =
+    customProf !== 'generic' ? customProf : detectSemanticProfile(indicatorName);
 
   // Multi-column BPS parent tables (e.g., "Kemiskinan Menurut Kabupaten/Kota" holds P0, Garis, Jumlah, P1, P2)
   // Allowed ONLY because hasHardMetricMismatch already rejected single-metric P1/P2/Garis/Jumlah titles!
@@ -1395,6 +1417,7 @@ function matchRegionRowInTable(
  */
 export async function queryOfficialBpsWebApi(params: {
   indicatorName: string;
+  customKeyword?: string;
   targetYear: string;
   targetYears?: string[];
   regions: { code: string; name: string }[];
@@ -1410,7 +1433,9 @@ export async function queryOfficialBpsWebApi(params: {
     return { apiActive: false, directMatches, evidenceChunks };
   }
 
-  const { indicatorName, targetYear, regions } = params;
+  const { indicatorName, customKeyword = '', targetYear, regions } = params;
+  const cleanCustomKw = customKeyword.trim();
+  const effectiveMatchName = cleanCustomKw || indicatorName;
   const requestedYears = Array.from(
     new Set(
       (params.targetYears && params.targetYears.length > 0 ? params.targetYears : [targetYear]).filter(
@@ -1419,9 +1444,10 @@ export async function queryOfficialBpsWebApi(params: {
     )
   ).sort();
   const primaryTargetYear = requestedYears[requestedYears.length - 1] || targetYear;
-  const keywords = buildBpsSearchKeywords(indicatorName);
-  const primaryKw = keywords[0] || indicatorName;
+  const keywords = buildBpsSearchKeywords(indicatorName, cleanCustomKw);
+  const primaryKw = keywords[0] || effectiveMatchName;
   const secondaryKw = keywords[1] || '';
+  const tertiaryKw = keywords[2] || '';
 
   const hasAllRequestedYears = (match?: BpsDirectMatch): boolean => {
     if (!match) return false;
@@ -1454,19 +1480,23 @@ export async function queryOfficialBpsWebApi(params: {
     if (allRequestedVerified) break;
 
     const portal = getBpsPortalInfo(domain);
-    // Query BOTH specific primaryKw AND broader secondaryKw in parallel and merge deduplicated variables
-    // so domain 0000 finds exact "Persentase Penduduk Miskin (P0)" (#192/#184) AND domain 6100 finds parent "Kemiskinan" (#40)!
-    const [varRes1, varRes2, indRes, brsRes] = await Promise.all([
+    // Query custom/primaryKw, secondaryKw, and optional tertiaryKw in parallel and merge deduplicated variables
+    const [varRes1, varRes2, varRes3, indRes, brsRes] = await Promise.all([
       fetchBpsDynamicVariables(domain, primaryKw, 1),
       secondaryKw && secondaryKw.toLowerCase() !== primaryKw.toLowerCase()
         ? fetchBpsDynamicVariables(domain, secondaryKw, 1)
+        : Promise.resolve({ items: [] as BpsVariableRecord[], totalPages: 0 }),
+      tertiaryKw &&
+      tertiaryKw.toLowerCase() !== primaryKw.toLowerCase() &&
+      tertiaryKw.toLowerCase() !== secondaryKw.toLowerCase()
+        ? fetchBpsDynamicVariables(domain, tertiaryKw, 1)
         : Promise.resolve({ items: [] as BpsVariableRecord[], totalPages: 0 }),
       fetchBpsStrategicIndicators(domain, 1, primaryKw),
       fetchBpsPressReleases(domain, primaryKw, 1),
     ]);
 
     const mergedVarMap = new Map<string, BpsVariableRecord>();
-    for (const v of [...varRes1.items, ...varRes2.items]) {
+    for (const v of [...varRes1.items, ...varRes2.items, ...varRes3.items]) {
       if (v.var_id && !mergedVarMap.has(v.var_id)) {
         mergedVarMap.set(v.var_id, v);
       }
@@ -1499,7 +1529,8 @@ export async function queryOfficialBpsWebApi(params: {
 
       if (
         valNum !== null &&
-        scoreVariableTitleMatch(indicatorName, ind.title, domain) >= 0.65 &&
+        scoreVariableTitleMatch(indicatorName, ind.title, domain, cleanCustomKw) >=
+          (cleanCustomKw ? 0.5 : 0.65) &&
         regions.some((r) => r.code === domain) &&
         !directMatches.has(domain)
       ) {
@@ -1529,12 +1560,13 @@ export async function queryOfficialBpsWebApi(params: {
     }
 
     // 3) Pick best matching Dynamic Table (`var_id`) and decode its full `datacontent`!
+    const minMatchScore = cleanCustomKw ? 0.3 : 0.45;
     const rankedVars = varItems
       .map((v) => ({
         item: v,
-        score: scoreVariableTitleMatch(indicatorName, v.title, domain),
+        score: scoreVariableTitleMatch(indicatorName, v.title, domain, cleanCustomKw),
       }))
-      .filter((x) => x.score >= 0.45)
+      .filter((x) => x.score >= minMatchScore)
       .sort((a, b) => b.score - a.score)
       .slice(0, 2);
 
@@ -1585,7 +1617,7 @@ export async function queryOfficialBpsWebApi(params: {
           reg.name,
           decoded.rows,
           domain,
-          indicatorName,
+          effectiveMatchName,
           decoded.vervar_header,
           decoded.title
         );
