@@ -45,10 +45,33 @@ jobs:
           echo "project_ref=${PROJECT_REF}" >> "$GITHUB_OUTPUT"
           echo "Target Supabase Project ID terdeteksi."
 
+      - name: Resolve latest Supabase CLI version (avoid GitHub API rate limit)
+        id: cli_ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/supabase/cli/releases/latest \
+            | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+            | head -n 1 || true)
+          if [ -z "$VERSION" ]; then
+            VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/supabase/cli/releases/latest | sed -E 's#.*/tag/##' || true)
+          fi
+          if ! echo "$VERSION" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+'; then
+            VERSION="v2.45.5"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Using Supabase CLI version: ${VERSION}"
+
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: ${{ steps.cli_ver.outputs.version }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Deploy all 5 Supabase Edge Functions
         env:
