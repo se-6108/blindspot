@@ -2,13 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Calendar,
   CalendarClock,
   Clock,
   Download,
+  FastForward,
   FileText,
   Minus,
   Pause,
   Play,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -41,7 +44,8 @@ interface CorrelationPreset {
   insight: string;
 }
 
-type TimeRangeFilter = '5Y' | '10Y' | 'ALL';
+type TimeRangeFilter = '5Y' | '10Y' | 'ALL' | 'CUSTOM';
+type PlaybackSpeed = 0.1 | 0.25 | 0.5 | 1 | 2;
 
 const CORRELATION_PRESETS: CorrelationPreset[] = [
   {
@@ -130,13 +134,22 @@ export const GapminderExplorerSection: React.FC<
   );
   const [secondaryId, setSecondaryId] = useState<string>('kh_6108_kemiskinan');
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('ALL');
+  const [customSelectedYears, setCustomSelectedYears] = useState<string[]>([]);
   const [animProgress, setAnimProgress] = useState<number>(5);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(0.25);
+  const [pauseTargetIdx, setPauseTargetIdx] = useState<number | null>(null);
   const [trendAiAnalysis, setTrendAiAnalysis] =
     useState<AiChartAnalysisResult | null>(null);
   const [includeAiInPng, setIncludeAiInPng] = useState<boolean>(true);
   const rafRef = useRef<number | null>(null);
+  const lastFrameTimeRef = useRef<number | null>(null);
+  const pauseTargetRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    pauseTargetRef.current = pauseTargetIdx;
+  }, [pauseTargetIdx]);
 
   useEffect(() => {
     if (indicators.length > 0 && !indicators.some((i) => i.id === primaryId)) {
@@ -159,63 +172,121 @@ export const GapminderExplorerSection: React.FC<
     indicators[1] ||
     indicators[0];
 
-  // Point 8: Slice series according to TimeRangeFilter ('5Y' | '10Y' | 'ALL')
-  const { years, valsA, valsB } = useMemo(() => {
+  const rawSeriesBundle = useMemo(() => {
     if (!primaryInd || !secondaryInd) {
-      return { years: [], valsA: [], valsB: [] };
+      return { rawAllYears: [] as string[], rawAllA: [] as number[], rawAllB: [] as number[] };
     }
     const rawYears = primaryInd.historical_years;
     const rawA = primaryInd.historical_values;
     const rawB = secondaryInd.historical_values;
     const len = Math.min(rawYears.length, rawA.length, rawB.length);
+    return {
+      rawAllYears: rawYears.slice(0, len),
+      rawAllA: rawA.slice(0, len),
+      rawAllB: rawB.slice(0, len),
+    };
+  }, [primaryInd, secondaryInd]);
+
+  const { rawAllYears, rawAllA, rawAllB } = rawSeriesBundle;
+
+  useEffect(() => {
+    setCustomSelectedYears(rawAllYears);
+  }, [primaryId, secondaryId, rawAllYears]);
+
+  // Slice series according to TimeRangeFilter ('5Y' | '10Y' | 'ALL' | 'CUSTOM')
+  const { years, valsA, valsB } = useMemo(() => {
+    const len = rawAllYears.length;
+    if (len === 0) {
+      return { years: [] as string[], valsA: [] as number[], valsB: [] as number[] };
+    }
+
+    if (timeRange === 'CUSTOM' && customSelectedYears.length > 0) {
+      const nextY: string[] = [];
+      const nextA: number[] = [];
+      const nextB: number[] = [];
+      rawAllYears.forEach((yr, idx) => {
+        if (customSelectedYears.includes(yr)) {
+          nextY.push(yr);
+          nextA.push(rawAllA[idx]);
+          nextB.push(rawAllB[idx]);
+        }
+      });
+      if (nextY.length > 0) {
+        return { years: nextY, valsA: nextA, valsB: nextB };
+      }
+    }
+
     const maxCount =
       timeRange === '5Y' ? 5 : timeRange === '10Y' ? 10 : len;
     const startIdx = Math.max(0, len - maxCount);
 
     return {
-      years: rawYears.slice(startIdx, len),
-      valsA: rawA.slice(startIdx, len),
-      valsB: rawB.slice(startIdx, len),
+      years: rawAllYears.slice(startIdx, len),
+      valsA: rawAllA.slice(startIdx, len),
+      valsB: rawAllB.slice(startIdx, len),
     };
-  }, [primaryInd, secondaryInd, timeRange]);
+  }, [rawAllYears, rawAllA, rawAllB, timeRange, customSelectedYears]);
 
   const maxIdx = Math.max(0, years.length - 1);
 
   useEffect(() => {
     setAnimProgress(maxIdx);
     setIsPlaying(false);
+    setPauseTargetIdx(null);
   }, [maxIdx, primaryId, secondaryId, timeRange]);
 
-  // 60fps smooth requestAnimationFrame correlation animation, snapping to exact discrete year when stopped
+  // Lab Analisis-style 60fps requestAnimationFrame playback (default 0.25x, auto-locate settle to next year on Pause)
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying) {
+      lastFrameTimeRef.current = null;
+      return;
+    }
     if (maxIdx <= 0) {
       setIsPlaying(false);
+      setPauseTargetIdx(null);
       return;
     }
 
-    let lastTime = performance.now();
-    const durationMs = 2800;
+    const stepPerMs = 0.0014 * playbackSpeed;
 
     const tick = (now: number) => {
-      const dt = now - lastTime;
-      lastTime = now;
+      if (lastFrameTimeRef.current === null) {
+        lastFrameTimeRef.current = now;
+      }
+      const dt = Math.min(64, Math.max(0, now - lastFrameTimeRef.current));
+      lastFrameTimeRef.current = now;
+
+      let shouldStop = false;
+      const targetStop = pauseTargetRef.current;
+
       setAnimProgress((prev) => {
-        const next = prev + (dt / durationMs) * maxIdx;
+        const next = prev + dt * stepPerMs;
+        if (targetStop !== null && next >= targetStop) {
+          shouldStop = true;
+          return targetStop;
+        }
         if (next >= maxIdx) {
-          setIsPlaying(false);
+          shouldStop = true;
           return maxIdx;
         }
         return next;
       });
+
+      if (shouldStop) {
+        setIsPlaying(false);
+        setPauseTargetIdx(null);
+        return;
+      }
+
       rafRef.current = requestAnimationFrame(tick);
     };
 
     rafRef.current = requestAnimationFrame(tick);
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      lastFrameTimeRef.current = null;
     };
-  }, [isPlaying, maxIdx]);
+  }, [isPlaying, maxIdx, playbackSpeed]);
 
   const dropdownOptions: DropdownOption[] = useMemo(
     () =>
@@ -227,38 +298,87 @@ export const GapminderExplorerSection: React.FC<
     [indicators]
   );
 
-  if (!primaryInd || !secondaryInd || years.length === 0) return null;
+  if (!primaryInd || !secondaryInd || years.length === 0) {
+    return (
+      <section className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-8 text-center shadow-xs">
+        <p className="text-sm font-bold text-[#141414] dark:text-white">
+          Belum ada indikator aktif yang tersedia untuk Eksplorasi Kapuas Hulu.
+        </p>
+        <p className="text-xs text-neutral-500 dark:text-slate-400 mt-1">
+          Aktifkan atau tambah indikator strategis melalui Panel Admin untuk membandingkan tren historis.
+        </p>
+      </section>
+    );
+  }
 
-  // Discrete year index (0..maxIdx)
-  const safeIdx = Math.min(maxIdx, Math.max(0, Math.round(animProgress)));
+  // Discrete year index (0..maxIdx) - hold previous year until arriving at new year during playback
+  const safeIdx = isPlaying
+    ? Math.min(maxIdx, Math.max(0, Math.floor(animProgress + 0.0001)))
+    : Math.min(maxIdx, Math.max(0, Math.round(animProgress)));
   const activeYearLabel = years[safeIdx] || primaryInd.year;
+  const isAtEnd = !isPlaying && animProgress >= maxIdx - 0.01;
 
-  // Dual-Axis 1-Canvas SVG Geometry with inset vertical curve band so nodes & pills NEVER touch the X-axis
+  const handleTogglePlay = () => {
+    if (maxIdx <= 0) return;
+    if (isPlaying) {
+      const nextStop = Math.min(maxIdx, Math.ceil(animProgress - 0.001));
+      if (Math.abs(animProgress - nextStop) < 0.02) {
+        setIsPlaying(false);
+        setPauseTargetIdx(null);
+        setAnimProgress(nextStop);
+      } else {
+        setPauseTargetIdx(nextStop);
+      }
+    } else {
+      setPauseTargetIdx(null);
+      if (animProgress >= maxIdx - 0.01) {
+        setAnimProgress(0);
+      }
+      setIsPlaying(true);
+    }
+  };
+
+  const handleReplay = () => {
+    if (maxIdx <= 0) return;
+    setPauseTargetIdx(null);
+    setAnimProgress(0);
+    setIsPlaying(true);
+  };
+
+  const handleToggleCustomYear = (yr: string) => {
+    setTimeRange('CUSTOM');
+    setCustomSelectedYears((prev) => {
+      const base = prev.length > 0 ? prev : [...rawAllYears];
+      if (base.includes(yr)) {
+        if (base.length <= 1) return base;
+        return base.filter((y) => y !== yr);
+      }
+      return rawAllYears.filter((y) => y === yr || base.includes(y));
+    });
+  };
+
+  // Dual-Axis 1-Canvas SVG Geometry with generous vertical band so ALL point pills stay crisp & unclipped
   const svgW = 880;
-  const svgH = 380;
+  const svgH = 404;
   const padL = 72;
   const padR = 72;
-  const padT = 46;
-  const padB = 58;
+  const padT = 56;
+  const padB = 56;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
   const areaBaseY = padT + plotH;
 
-  const curveTopY = padT + 18;
-  const curveBottomY = areaBaseY - 34;
-  const curveSpanH = Math.max(40, curveBottomY - curveTopY);
+  const curveTopY = padT + 22;
+  const curveBottomY = areaBaseY - 38;
+  const curveSpanH = Math.max(44, curveBottomY - curveTopY);
 
   const minA = Math.min(...valsA);
   const maxA = Math.max(...valsA);
   const spanA = maxA - minA || 1;
-  const minIdxA = valsA.indexOf(minA);
-  const maxIdxA = valsA.indexOf(maxA);
 
   const minB = Math.min(...valsB);
   const maxB = Math.max(...valsB);
   const spanB = maxB - minB || 1;
-  const minIdxB = valsB.indexOf(minB);
-  const maxIdxB = valsB.indexOf(maxB);
 
   const pointsA = valsA.map((v, idx) => {
     const x =
@@ -276,6 +396,73 @@ export const GapminderExplorerSection: React.FC<
         : padL + plotW / 2;
     const y = curveBottomY - ((v - minB) / spanB) * curveSpanH;
     return { x, y, val: v, year: years[idx] || String(idx + 1) };
+  });
+
+  // Pre-compute non-overlapping pill badge Y coordinates for EVERY year point (both Indikator A & B)
+  const pillH = 20;
+  const avgStepX =
+    pointsA.length > 1 ? plotW / (pointsA.length - 1) : plotW;
+  const computedLabelAPos: number[] = [];
+  const computedLabelBPos: number[] = [];
+
+  pointsA.forEach((ptA, idx) => {
+    const ptB = pointsB[Math.min(idx, pointsB.length - 1)];
+    const verticalDist = ptB ? Math.abs(ptA.y - ptB.y) : 999;
+    const aIsHigher = ptB ? ptA.y <= ptB.y : true;
+
+    let labelAY = ptA.y - 29;
+    let labelBY = ptB ? ptB.y - 29 : 0;
+
+    if (ptB && verticalDist <= 34) {
+      if (aIsHigher) {
+        labelAY = ptA.y - 29;
+        labelBY = Math.min(areaBaseY - pillH - 3, ptB.y + 10);
+      } else {
+        labelBY = ptB.y - 29;
+        labelAY = Math.min(areaBaseY - pillH - 3, ptA.y + 10);
+      }
+    }
+
+    if (idx > 0 && avgStepX < 68) {
+      const prevAY = computedLabelAPos[idx - 1];
+      const prevBY = computedLabelBPos[idx - 1];
+      if (
+        Math.abs(labelAY - prevAY) < 21 ||
+        (ptB && Math.abs(labelAY - prevBY) < 21)
+      ) {
+        const altBelowA = Math.min(areaBaseY - pillH - 3, ptA.y + 10);
+        const altAboveHighA = Math.max(8, ptA.y - 51);
+        if (
+          Math.abs(altBelowA - labelBY) >= 21 &&
+          Math.abs(altBelowA - prevAY) >= 18
+        ) {
+          labelAY = altBelowA;
+        } else {
+          labelAY = altAboveHighA;
+        }
+      }
+      if (ptB) {
+        if (
+          Math.abs(labelBY - prevBY) < 21 ||
+          Math.abs(labelBY - prevAY) < 21 ||
+          Math.abs(labelBY - labelAY) < 21
+        ) {
+          const altBelowB = Math.min(areaBaseY - pillH - 3, ptB.y + 10);
+          const altAboveHighB = Math.max(8, ptB.y - 51);
+          if (
+            Math.abs(altBelowB - labelAY) >= 21 &&
+            Math.abs(altBelowB - prevBY) >= 18
+          ) {
+            labelBY = altBelowB;
+          } else if (Math.abs(altAboveHighB - labelAY) >= 21) {
+            labelBY = altAboveHighB;
+          }
+        }
+      }
+    }
+
+    computedLabelAPos.push(Math.max(8, Math.min(areaBaseY - pillH - 3, labelAY)));
+    computedLabelBPos.push(Math.max(8, Math.min(areaBaseY - pillH - 3, labelBY)));
   });
 
   const fullPathA = buildSmoothCubicPath(pointsA);
@@ -337,6 +524,8 @@ export const GapminderExplorerSection: React.FC<
       ? '5 Tahun Terakhir'
       : timeRange === '10Y'
       ? '10 Tahun Terakhir'
+      : timeRange === 'CUSTOM'
+      ? `Tahun Terpilih (${years.length} Titik)`
       : 'Semua Periode';
 
   const handleExportTrendPng = () => {
@@ -363,13 +552,10 @@ export const GapminderExplorerSection: React.FC<
     );
   };
 
-  // Point 8: Smart Label Decimation for Long Time-Series
-  const isLongSeries = pointsA.length > 6;
-
   return (
     <section className="space-y-6">
       <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-6 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_28px_-6px_rgba(15,23,42,0.07)]">
-        {/* Top Bar: Title + Time Range Filter (Point 8) + Correlation Index + PNG Export (Point 1) */}
+        {/* Top Bar: Title + Time Range Filter + Correlation Index + PNG Export */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-neutral-200/80 dark:border-slate-800">
           <div>
             <div className="flex items-center gap-2.5">
@@ -384,7 +570,7 @@ export const GapminderExplorerSection: React.FC<
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Point 8: Long Time-Series Range Filter (5Th / 10Th / Semua) */}
+            {/* Flexible Time-Series Range Filter (5Th / 10Th / Semua / Pilih Tahun) */}
             <div className="inline-flex items-center bg-neutral-100 dark:bg-slate-800/90 p-1 rounded-xl border border-neutral-200/80 dark:border-slate-700 text-xs font-bold">
               <Clock className="w-3.5 h-3.5 text-[#0284C7] ml-2 mr-1.5 shrink-0" />
               {(
@@ -392,13 +578,19 @@ export const GapminderExplorerSection: React.FC<
                   { id: '5Y', label: '5 Tahun' },
                   { id: '10Y', label: '10 Tahun' },
                   { id: 'ALL', label: 'Semua' },
+                  { id: 'CUSTOM', label: 'Pilih Tahun' },
                 ] as { id: TimeRangeFilter; label: string }[]
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setTimeRange(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  onClick={() => {
+                    if (tab.id === 'CUSTOM' && timeRange !== 'CUSTOM') {
+                      setCustomSelectedYears(years.length > 0 ? years : rawAllYears);
+                    }
+                    setTimeRange(tab.id);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                     timeRange === tab.id
                       ? 'bg-[#0284C7] text-white shadow-2xs'
                       : 'text-neutral-600 dark:text-slate-300 hover:text-[#141414] dark:hover:text-white'
@@ -458,6 +650,44 @@ export const GapminderExplorerSection: React.FC<
           </div>
         </div>
 
+        {/* Custom Multi-Year Toggle Strip when Pilih Tahun is active */}
+        {timeRange === 'CUSTOM' && rawAllYears.length > 0 && (
+          <div className="mt-4 p-3 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/70 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0284C7] dark:text-sky-300 mr-1">
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Tahun Diikutkan ({years.length}/{rawAllYears.length}):</span>
+              </span>
+              {rawAllYears.map((yr) => {
+                const isChecked = years.includes(yr);
+                return (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => handleToggleCustomYear(yr)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-tabular font-extrabold border transition-colors cursor-pointer ${
+                      isChecked
+                        ? 'bg-[#0284C7] text-white border-[#0284C7] shadow-2xs'
+                        : 'bg-white dark:bg-slate-800 text-neutral-500 dark:text-slate-400 border-neutral-200 dark:border-slate-700 hover:border-[#0284C7]'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCustomSelectedYears([...rawAllYears])}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 text-neutral-700 dark:text-slate-200 hover:border-[#0284C7] cursor-pointer"
+              >
+                Pilih Semua
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Quick Relevant Correlation Presets */}
         <div className="pt-4">
           <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-400 dark:text-slate-500 mb-2">
@@ -481,6 +711,7 @@ export const GapminderExplorerSection: React.FC<
                       setSecondaryId(preset.secondaryId);
                     }
                     setIsPlaying(false);
+                    setPauseTargetIdx(null);
                     setAnimProgress(maxIdx);
                   }}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
@@ -496,9 +727,9 @@ export const GapminderExplorerSection: React.FC<
           </div>
         </div>
 
-        {/* Custom Rounded Dropdown Selectors & Discrete Year Scrubber */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-5 items-end">
-          <div className="lg:col-span-4">
+        {/* Custom Rounded Dropdown Selectors */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-5 items-end">
+          <div>
             <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0284C7] dark:text-sky-400 mb-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#0284C7]" />
               <span>Sumbu Kiri (Indikator A)</span>
@@ -512,7 +743,7 @@ export const GapminderExplorerSection: React.FC<
             />
           </div>
 
-          <div className="lg:col-span-4">
+          <div>
             <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0D9488] dark:text-teal-400 mb-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#0D9488]" />
               <span>Sumbu Kanan (Indikator B)</span>
@@ -525,57 +756,13 @@ export const GapminderExplorerSection: React.FC<
               menuWidthClass="w-full min-w-[280px]"
             />
           </div>
-
-          {/* Discrete Year Scrubber (step={1}) */}
-          <div className="lg:col-span-4 bg-[#F8FAFC] dark:bg-slate-900/90 border border-neutral-200/90 dark:border-slate-800 rounded-2xl p-3.5">
-            <div className="flex items-center justify-between text-xs mb-1.5">
-              <span className="font-bold text-neutral-700 dark:text-slate-300">
-                Tahun Sorotan (Diskrit)
-              </span>
-              <span className="px-2.5 py-0.5 rounded-lg bg-[#0284C7] text-white font-mono-tabular font-extrabold text-xs">
-                Tahun {activeYearLabel}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={maxIdx}
-              step={1}
-              value={safeIdx}
-              onChange={(e) => {
-                setIsPlaying(false);
-                setAnimProgress(Number(e.target.value));
-              }}
-              aria-label="Pilih Tahun Sorotan"
-              className="w-full accent-[#0284C7] cursor-pointer"
-            />
-            <div className="flex justify-between text-[11px] font-mono-tabular text-neutral-500 dark:text-slate-400 mt-1.5 overflow-x-auto">
-              {years.map((yr, idx) => (
-                <button
-                  key={yr}
-                  type="button"
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setAnimProgress(idx);
-                  }}
-                  className={`px-1.5 py-0.5 rounded-md transition-colors cursor-pointer ${
-                    idx === safeIdx
-                      ? 'bg-sky-100 dark:bg-sky-900/70 text-[#0284C7] dark:text-sky-300 font-extrabold'
-                      : 'hover:text-[#141414] dark:hover:text-white'
-                  }`}
-                >
-                  {yr}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         {/* =====================================================================
             SINGLE UNIFIED DUAL-AXIS CORRELATION CANVAS
            ===================================================================== */}
         <div className="mt-6 border border-neutral-200/90 dark:border-slate-800 rounded-2xl p-5 bg-gradient-to-b from-[#F8FAFC] via-white to-white dark:from-[#0F172A] dark:via-[#111827] dark:to-[#111827]">
-          {/* Canvas Top Legend & Attached Play/Pause + PNG Buttons */}
+          {/* Canvas Top Legend & Discrete Year Badge */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 mb-2 border-b border-neutral-200/70 dark:border-slate-800">
             <div className="flex flex-wrap items-center gap-5 text-xs">
               <button
@@ -602,36 +789,9 @@ export const GapminderExplorerSection: React.FC<
             </div>
 
             <div className="flex items-center gap-2">
-              {isLongSeries && (
-                <span className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400">
-                  Label otomatis pada titik kunci & hover
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (isPlaying) {
-                    setIsPlaying(false);
-                    setAnimProgress((prev) => Math.round(prev));
-                  } else {
-                    setAnimProgress(0);
-                    setIsPlaying(true);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0284C7] hover:bg-sky-700 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
-              >
-                {isPlaying ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5" />
-                    <span>Jeda Simulasi</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Putar Simulasi Tren</span>
-                  </>
-                )}
-              </button>
+              <span className="px-2.5 py-1 rounded-xl bg-[#0284C7] text-white font-mono-tabular font-extrabold text-xs">
+                Tahun {activeYearLabel}
+              </span>
             </div>
           </div>
 
@@ -766,50 +926,21 @@ export const GapminderExplorerSection: React.FC<
               />
             )}
 
-            {/* Data Nodes & Smart Decimated Pill Value Badges (Point 8) */}
+            {/* Data Nodes & Full Collision-Free Pill Value Badges on ALL Reached / Completed Points */}
             {pointsA.map((ptA, idx) => {
               const ptB = pointsB[Math.min(idx, pointsB.length - 1)];
               const isSelected = idx === safeIdx;
               const isHovered = idx === hoveredIdx;
               const isReached = idx <= effectiveProgress + 0.05;
+              const showBadge = isAtEnd || isReached || isHovered;
 
-              // Point 8: When series > 6 points, only display value pills on start, end, min/max extrema, active selected year, or hovered point
-              const isKeyPointA =
-                !isLongSeries ||
-                idx === 0 ||
-                idx === pointsA.length - 1 ||
-                idx === minIdxA ||
-                idx === maxIdxA ||
-                isSelected ||
-                isHovered;
+              const valStrA = ptA.val.toString().replace('.', ',');
+              const pillWA = Math.max(46, valStrA.length * 6.6 + 14);
+              const valStrB = ptB ? ptB.val.toString().replace('.', ',') : '';
+              const pillWB = ptB ? Math.max(46, valStrB.length * 6.6 + 14) : 46;
 
-              const isKeyPointB =
-                !isLongSeries ||
-                idx === 0 ||
-                idx === pointsB.length - 1 ||
-                idx === minIdxB ||
-                idx === maxIdxB ||
-                isSelected ||
-                isHovered;
-
-              const pillW = 50;
-              const pillH = 20;
-
-              const verticalDist = ptB ? Math.abs(ptA.y - ptB.y) : 999;
-              const aIsHigher = ptB ? ptA.y <= ptB.y : true;
-
-              let labelAY = ptA.y - 28;
-              let labelBY = ptB ? ptB.y - 28 : 0;
-
-              if (ptB && verticalDist <= 32) {
-                if (aIsHigher) {
-                  labelAY = ptA.y - 28;
-                  labelBY = Math.min(areaBaseY - pillH - 4, ptB.y + 9);
-                } else {
-                  labelBY = ptB.y - 28;
-                  labelAY = Math.min(areaBaseY - pillH - 4, ptA.y + 9);
-                }
-              }
+              const labelAY = computedLabelAPos[idx] ?? ptA.y - 29;
+              const labelBY = computedLabelBPos[idx] ?? (ptB ? ptB.y - 29 : 0);
 
               return (
                 <g
@@ -818,6 +949,7 @@ export const GapminderExplorerSection: React.FC<
                   onMouseLeave={() => setHoveredIdx(null)}
                   onClick={() => {
                     setIsPlaying(false);
+                    setPauseTargetIdx(null);
                     setAnimProgress(idx);
                   }}
                   className="cursor-pointer"
@@ -828,7 +960,7 @@ export const GapminderExplorerSection: React.FC<
                     cy={ptA.y}
                     r={isSelected || isHovered ? 6.5 : 4.5}
                     fill="#ffffff"
-                    stroke={isReached ? '#0284C7' : '#94A3B8'}
+                    stroke={isReached || isAtEnd ? '#0284C7' : '#94A3B8'}
                     strokeWidth={isSelected || isHovered ? 3.2 : 2.2}
                   />
 
@@ -839,18 +971,18 @@ export const GapminderExplorerSection: React.FC<
                       cy={ptB.y}
                       r={isSelected || isHovered ? 6.5 : 4.5}
                       fill="#ffffff"
-                      stroke={isReached ? '#0D9488' : '#94A3B8'}
+                      stroke={isReached || isAtEnd ? '#0D9488' : '#94A3B8'}
                       strokeWidth={isSelected || isHovered ? 3.2 : 2.2}
                     />
                   )}
 
                   {/* Pill Badge for Indicator A */}
-                  {isKeyPointA && (
+                  {showBadge && (
                     <>
                       <rect
-                        x={ptA.x - pillW / 2}
+                        x={ptA.x - pillWA / 2}
                         y={labelAY}
-                        width={pillW}
+                        width={pillWA}
                         height={pillH}
                         rx={6}
                         className={
@@ -870,18 +1002,18 @@ export const GapminderExplorerSection: React.FC<
                             : 'fill-[#0284C7] dark:fill-sky-300 font-bold'
                         }`}
                       >
-                        {ptA.val.toString().replace('.', ',')}
+                        {valStrA}
                       </text>
                     </>
                   )}
 
                   {/* Pill Badge for Indicator B */}
-                  {ptB && isKeyPointB && (
+                  {ptB && showBadge && (
                     <>
                       <rect
-                        x={ptB.x - pillW / 2}
+                        x={ptB.x - pillWB / 2}
                         y={labelBY}
-                        width={pillW}
+                        width={pillWB}
                         height={pillH}
                         rx={6}
                         className={
@@ -901,7 +1033,7 @@ export const GapminderExplorerSection: React.FC<
                             : 'fill-[#0D9488] dark:fill-teal-300 font-bold'
                         }`}
                       >
-                        {ptB.val.toString().replace('.', ',')}
+                        {valStrB}
                       </text>
                     </>
                   )}
@@ -933,6 +1065,136 @@ export const GapminderExplorerSection: React.FC<
               );
             })}
           </svg>
+
+          {/* Lab Analisis-Style Playback Controls Bar (Default 0.25x, Auto-Locate Pause, Replay, Scrubber & Clickable Checkpoints) */}
+          {years.length > 1 && (
+            <div className="mt-4 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-neutral-200/80 dark:border-slate-800 p-3.5 space-y-2.5 shadow-2xs">
+              <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleTogglePlay}
+                    disabled={maxIdx <= 0}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-40 transition-colors cursor-pointer shadow-xs"
+                  >
+                    {isPlaying ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>
+                          {pauseTargetIdx !== null
+                            ? `Berhenti ${years[pauseTargetIdx]}...`
+                            : 'Jeda Simulasi'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>
+                          {animProgress >= maxIdx - 0.01
+                            ? 'Putar Ulang'
+                            : 'Putar Simulasi'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleReplay}
+                    disabled={maxIdx <= 0}
+                    title="Ulangi dari tahun awal"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-neutral-100 dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 text-neutral-600 dark:text-slate-300 hover:text-[#0284C7] transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+
+                  <div className="inline-flex items-center bg-neutral-100 dark:bg-slate-800 border border-neutral-200 dark:border-slate-700 rounded-xl p-1 text-[11px] font-bold">
+                    <FastForward className="w-3.5 h-3.5 text-neutral-400 mx-1 shrink-0" />
+                    {([0.1, 0.25, 0.5, 1, 2] as const).map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => setPlaybackSpeed(spd)}
+                        className={`px-2 py-0.5 rounded-lg transition-colors cursor-pointer font-mono-tabular ${
+                          playbackSpeed === spd
+                            ? 'bg-[#141414] dark:bg-sky-600 text-white'
+                            : 'text-neutral-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {spd}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex-1 flex items-center gap-2.5 min-w-0">
+                  <span className="text-[11px] font-mono-tabular font-bold text-neutral-500 dark:text-slate-400 shrink-0">
+                    {years[0]}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, maxIdx)}
+                    step={0.01}
+                    value={maxIdx > 0 ? animProgress : 1}
+                    onChange={(e) => {
+                      setIsPlaying(false);
+                      setPauseTargetIdx(null);
+                      setAnimProgress(parseFloat(e.target.value));
+                    }}
+                    onMouseUp={() =>
+                      setAnimProgress((prev) =>
+                        Math.min(maxIdx, Math.max(0, Math.round(prev)))
+                      )
+                    }
+                    onTouchEnd={() =>
+                      setAnimProgress((prev) =>
+                        Math.min(maxIdx, Math.max(0, Math.round(prev)))
+                      )
+                    }
+                    aria-label="Geser Tahun Korelasi"
+                    className="flex-1 accent-[#0284C7] cursor-pointer"
+                  />
+                  <span className="text-[11px] font-mono-tabular font-bold text-neutral-500 dark:text-slate-400 shrink-0">
+                    {years[years.length - 1]}
+                  </span>
+                </div>
+              </div>
+
+              {/* Clickable Year Checkpoints */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-200/70 dark:border-slate-800">
+                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-neutral-400 dark:text-slate-500 mr-1">
+                  Titik Tahun:
+                </span>
+                {years.map((yr, idx) => {
+                  const isAct = idx === safeIdx;
+                  const isSettle = pauseTargetIdx === idx;
+                  return (
+                    <button
+                      key={yr}
+                      type="button"
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setPauseTargetIdx(null);
+                        setAnimProgress(idx);
+                      }}
+                      className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-tabular font-extrabold border transition-colors cursor-pointer ${
+                        isAct
+                          ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                          : isSettle
+                          ? 'bg-sky-100 dark:bg-sky-900/60 text-[#0284C7] border-sky-400 animate-pulse'
+                          : idx <= safeIdx || isAtEnd
+                          ? 'bg-white dark:bg-slate-800 text-neutral-700 dark:text-slate-200 border-neutral-200 dark:border-slate-700 hover:border-[#0284C7]'
+                          : 'bg-transparent text-neutral-400 dark:text-slate-500 border-neutral-200/60 dark:border-slate-800 hover:text-neutral-700'
+                      }`}
+                    >
+                      {yr}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* =================================================================
               ENRICHED BOTTOM SUMMARY CARDS WITH CONNOTATION-AWARE GREEN/RED

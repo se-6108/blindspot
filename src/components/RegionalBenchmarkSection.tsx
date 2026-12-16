@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownNarrowWide,
   ArrowDownRight,
@@ -186,13 +186,24 @@ export const RegionalBenchmarkSection: React.FC<
   const [selectedAiStatIds, setSelectedAiStatIds] = useState<string[]>(() =>
     benchmarkMetrics.slice(0, 2).map((m) => m.statistic_id)
   );
+  const [selectedMultiYears, setSelectedMultiYears] = useState<string[] | null>(
+    null
+  );
   const [benchmarkAiAnalysis, setBenchmarkAiAnalysis] =
     useState<AiChartAnalysisResult | null>(null);
   const [includeAiInCardPng, setIncludeAiInCardPng] = useState<boolean>(false);
 
-  // Build unified per-region, per-year data matrix from benchmarkMetrics + live indicators
+  // Build unified per-region, per-year data matrix from active benchmarkMetrics + live indicators
   const syncedMetrics: EnrichedBenchmarkMetric[] = useMemo(() => {
-    return benchmarkMetrics.map((metric) => {
+    const activeHeadlineStatIds = new Set(
+      indicators
+        .filter((ind) => ind.default_theme !== 'benchmark_region' && ind.is_show)
+        .map((ind) => ind.statistic_id)
+    );
+
+    return benchmarkMetrics
+      .filter((metric) => activeHeadlineStatIds.has(metric.statistic_id))
+      .map((metric) => {
       const nextVals = { ...metric.regionValues };
       const nextDeltas = { ...metric.regionYoYDelta };
       let resolvedLatestYear = metric.latestYear || '2025';
@@ -273,12 +284,51 @@ export const RegionalBenchmarkSection: React.FC<
     });
   }, [benchmarkMetrics, indicators]);
 
-  // Global available years list for 1-Year dropdown
+  // Prune any deleted/hidden statistic_id from selectedAiStatIds automatically
+  useEffect(() => {
+    const validSet = new Set(syncedMetrics.map((m) => m.statistic_id));
+    setSelectedAiStatIds((prev) => {
+      const filtered = prev.filter((id) => validSet.has(id));
+      if (filtered.length > 0) {
+        return filtered.length === prev.length ? prev : filtered;
+      }
+      return syncedMetrics[0] ? [syncedMetrics[0].statistic_id] : [];
+    });
+  }, [syncedMetrics]);
+
+  // Global available years list for 1-Year dropdown (descending) & Multi-Year picker (ascending)
   const globalAvailableYears = useMemo(() => {
     const set = new Set<string>();
     syncedMetrics.forEach((m) => m.availableYears.forEach((y) => set.add(y)));
     return Array.from(set).sort().reverse();
   }, [syncedMetrics]);
+
+  const globalAvailableYearsAsc = useMemo(
+    () => [...globalAvailableYears].sort(),
+    [globalAvailableYears]
+  );
+
+  const effectiveMultiYears = useMemo(() => {
+    if (!selectedMultiYears || selectedMultiYears.length === 0) {
+      return globalAvailableYearsAsc;
+    }
+    const valid = globalAvailableYearsAsc.filter((y) =>
+      selectedMultiYears.includes(y)
+    );
+    return valid.length > 0 ? valid : globalAvailableYearsAsc;
+  }, [selectedMultiYears, globalAvailableYearsAsc]);
+
+  const handleToggleMultiYear = (yr: string) => {
+    setSelectedMultiYears((prev) => {
+      const base =
+        prev && prev.length > 0 ? prev : [...globalAvailableYearsAsc];
+      if (base.includes(yr)) {
+        if (base.length <= 1) return base;
+        return base.filter((y) => y !== yr);
+      }
+      return [...base, yr].sort();
+    });
+  };
 
   const updateCheckedRegions = (nextCodes: string[]) => {
     const withAnchor = nextCodes.includes('6108')
@@ -729,6 +779,65 @@ export const RegionalBenchmarkSection: React.FC<
             </div>
           </div>
 
+          {/* Multi-Year Custom Year Selector Strip (pilih tahun mana saja yang diikutkan) */}
+          {periodViewMode === 'multi_year' && globalAvailableYearsAsc.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-neutral-200/70 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-extrabold text-neutral-600 dark:text-slate-300 mr-1">
+                  Tahun Diikutkan ({effectiveMultiYears.length}/{globalAvailableYearsAsc.length}):
+                </span>
+                {globalAvailableYearsAsc.map((yr) => {
+                  const isIncluded = effectiveMultiYears.includes(yr);
+                  return (
+                    <button
+                      key={yr}
+                      type="button"
+                      onClick={() => handleToggleMultiYear(yr)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-tabular font-extrabold border transition-colors cursor-pointer ${
+                        isIncluded
+                          ? 'bg-[#0284C7] text-white border-[#0284C7] shadow-2xs'
+                          : 'bg-neutral-100 dark:bg-slate-800 text-neutral-500 dark:text-slate-400 border-neutral-200 dark:border-slate-700 hover:border-[#0284C7]'
+                      }`}
+                    >
+                      {yr}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMultiYears([...globalAvailableYearsAsc])}
+                  className="px-2 py-1 rounded-lg bg-neutral-100 dark:bg-slate-800 text-neutral-700 dark:text-slate-200 hover:bg-neutral-200 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedMultiYears(globalAvailableYearsAsc.slice(-5))
+                  }
+                  className="px-2 py-1 rounded-lg bg-neutral-100 dark:bg-slate-800 text-neutral-700 dark:text-slate-200 hover:bg-neutral-200 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  5Th Terakhir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const postCovid = globalAvailableYearsAsc.filter(
+                      (y) => parseInt(y, 10) >= 2022
+                    );
+                    if (postCovid.length > 0) setSelectedMultiYears(postCovid);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-neutral-100 dark:bg-slate-800 text-neutral-700 dark:text-slate-200 hover:bg-neutral-200 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  Pasca-COVID (2022+)
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Clean 1-Line Visualization Recommendation + Tri-Level Reference Highlight Key */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-neutral-200/70 dark:border-slate-800 text-[11.5px] text-neutral-600 dark:text-slate-300 leading-relaxed">
             <div className="flex items-start gap-2">
@@ -791,8 +900,14 @@ export const RegionalBenchmarkSection: React.FC<
               metric.direction_semantics
             );
 
-            // Multi-year series across checked regions
-            const multiYears = metric.availableYears.slice(-6);
+            // Multi-year series across checked regions filtered by user-selected years
+            const filteredMetricYears = metric.availableYears.filter((yr) =>
+              effectiveMultiYears.includes(yr)
+            );
+            const multiYears =
+              filteredMetricYears.length > 0
+                ? filteredMetricYears
+                : metric.availableYears;
 
             return (
               <div
@@ -1831,7 +1946,7 @@ export const RegionalBenchmarkSection: React.FC<
           subtitle={`${checkedRegionCodes.length} Wilayah Dipilih · Mode ${
             periodViewMode === 'single_year'
               ? `1 Tahun (${selectedYear === 'LATEST' ? activeAiMetrics[0]?.latestYear || '2025' : selectedYear})`
-              : 'Multi-Tahun'
+              : `Multi-Tahun (${effectiveMultiYears[0] || ''}–${effectiveMultiYears[effectiveMultiYears.length - 1] || ''})`
           }`}
           unit={
             activeAiMetrics.length === 1

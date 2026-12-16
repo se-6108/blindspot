@@ -270,6 +270,8 @@ export interface SingleCueCardPngOptions {
   isDarkMode?: boolean;
   aiAnalysis?: AiChartAnalysisResult | null;
   includeAiAnalysis?: boolean;
+  customYears?: string[];
+  customValues?: number[];
 }
 
 /**
@@ -530,8 +532,17 @@ export function downloadSingleCueCardPng(
   ctx.fillRect(padX, cardY + 218, contentW, 1.2);
 
   // 3. TREN HISTORIS Chart Card
-  const years = indicator.historical_years;
-  const values = indicator.historical_values;
+  const hasCustomSeries =
+    options.customYears &&
+    options.customValues &&
+    options.customYears.length > 0 &&
+    options.customYears.length === options.customValues.length;
+  const years = hasCustomSeries
+    ? options.customYears!
+    : indicator.historical_years;
+  const values = hasCustomSeries
+    ? options.customValues!
+    : indicator.historical_values;
 
   const chartBoxX = padX;
   const chartBoxY = cardY + 238;
@@ -554,7 +565,7 @@ export function downloadSingleCueCardPng(
   ctx.fillStyle = pal.inkSecondary;
   ctx.font = '800 13.5px "Montserrat", sans-serif';
   ctx.fillText(
-    `TREN HISTORIS (${years[0]}–${years[years.length - 1]})`,
+    `TREN HISTORIS (${years[0] || ''}–${years[years.length - 1] || ''} · ${years.length} Tahun)`,
     chartBoxX + 38,
     chartBoxY + 33
   );
@@ -568,13 +579,16 @@ export function downloadSingleCueCardPng(
   const plotB = chartBoxY + chartBoxH - 52;
   const plotW = plotR - plotL;
   const plotH = plotB - plotT;
+  const curveTopY = plotT + 8;
+  const curveBottomY = plotB - 28;
+  const curveSpanH = Math.max(40, curveBottomY - curveTopY);
 
   const minVal = values.length > 0 ? Math.min(...values) : 0;
   const maxVal = values.length > 0 ? Math.max(...values) : 1;
   const valRange = maxVal - minVal || 1;
 
   [0, 0.5, 1].forEach((ratio) => {
-    const yPos = plotB - ratio * plotH;
+    const yPos = curveBottomY - ratio * curveSpanH;
     const labelVal = minVal + ratio * valRange;
 
     ctx.save();
@@ -594,12 +608,20 @@ export function downloadSingleCueCardPng(
     ctx.textAlign = 'left';
   });
 
+  // Bottom baseline
+  ctx.beginPath();
+  ctx.moveTo(plotL, plotB);
+  ctx.lineTo(plotR, plotB);
+  ctx.strokeStyle = pal.gridLine;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
   const pts = values.map((val, idx) => ({
     x:
       values.length > 1
         ? plotL + (idx / (values.length - 1)) * plotW
         : plotL + plotW / 2,
-    y: plotB - ((val - minVal) / valRange) * plotH,
+    y: curveBottomY - ((val - minVal) / valRange) * curveSpanH,
     val,
     year: years[idx] || String(idx + 1),
   }));
@@ -643,14 +665,30 @@ export function downloadSingleCueCardPng(
     ctx.restore();
   }
 
-  const minIdx = values.indexOf(minVal);
-  const maxIdx = values.indexOf(maxVal);
+  // Compute collision-free pill Y positions so EVERY point displays its value badge cleanly
+  const avgStepX = pts.length > 1 ? plotW / (pts.length - 1) : plotW;
+  const pillH = 24;
+  const computedLabelYs: number[] = [];
+  pts.forEach((pt, idx) => {
+    let labelY = pt.y - 38;
+    if (idx > 0 && avgStepX < 84) {
+      const prevY = computedLabelYs[idx - 1];
+      if (Math.abs(prevY - labelY) < 26) {
+        const belowY = pt.y + 13;
+        if (belowY + pillH <= plotB - 2 && Math.abs(prevY - belowY) >= 22) {
+          labelY = belowY;
+        } else {
+          labelY = Math.max(chartBoxY + 54, pt.y - 64);
+        }
+      }
+    }
+    computedLabelYs.push(
+      Math.max(chartBoxY + 54, Math.min(plotB - pillH - 2, labelY))
+    );
+  });
 
   pts.forEach((pt, idx) => {
     const isLast = idx === pts.length - 1;
-    const isFirst = idx === 0;
-    const isKeyExtrema = idx === minIdx || idx === maxIdx;
-    const shouldShowLabel = pts.length <= 7 || isFirst || isLast || isKeyExtrema;
     const valLabel = pt.val.toString().replace('.', ',');
 
     if (isLast) {
@@ -668,21 +706,19 @@ export function downloadSingleCueCardPng(
     ctx.lineWidth = isLast ? 3.5 : 2.6;
     ctx.stroke();
 
-    if (shouldShowLabel) {
-      const pillW = Math.max(58, ctx.measureText(valLabel).width + 24);
-      const pillH = 24;
-      drawRoundedRect(ctx, pt.x - pillW / 2, pt.y - 38, pillW, pillH, 7);
-      ctx.fillStyle = isLast ? '#0284C7' : pal.pillBg;
-      ctx.fill();
-      ctx.strokeStyle = isLast ? '#0284C7' : pal.pillBorder;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+    ctx.font = `${isLast ? '800' : '700'} 12.5px "Montserrat", sans-serif`;
+    const pillW = Math.max(54, ctx.measureText(valLabel).width + 20);
+    const pillY = computedLabelYs[idx] ?? pt.y - 38;
+    drawRoundedRect(ctx, pt.x - pillW / 2, pillY, pillW, pillH, 7);
+    ctx.fillStyle = isLast ? '#0284C7' : pal.pillBg;
+    ctx.fill();
+    ctx.strokeStyle = isLast ? '#0284C7' : pal.pillBorder;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-      ctx.fillStyle = isLast ? '#FFFFFF' : pal.pillText;
-      ctx.font = `${isLast ? '800' : '700'} 12.5px "Montserrat", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(valLabel, pt.x, pt.y - 22);
-    }
+    ctx.fillStyle = isLast ? '#FFFFFF' : pal.pillText;
+    ctx.textAlign = 'center';
+    ctx.fillText(valLabel, pt.x, pillY + 16.5);
 
     ctx.fillStyle = isLast ? pal.accentText : pal.inkMuted;
     ctx.font = `${isLast ? '800' : '600'} 13px "Montserrat", sans-serif`;
@@ -1347,11 +1383,78 @@ export function downloadCorrelationTrendPng(params: {
   drawCurve(ptsA, pal.accentText, true);
   drawCurve(ptsB, pal.teal, false);
 
+  const pillH = 22;
+  const avgStepX = ptsA.length > 1 ? plotW / (ptsA.length - 1) : plotW;
+  const computedLabelAPos: number[] = [];
+  const computedLabelBPos: number[] = [];
+
+  ptsA.forEach((ptA, idx) => {
+    const ptB = ptsB[Math.min(idx, ptsB.length - 1)];
+    const verticalDist = ptB ? Math.abs(ptA.y - ptB.y) : 999;
+    const aIsHigher = ptB ? ptA.y <= ptB.y : true;
+
+    let labelAY = ptA.y - 31;
+    let labelBY = ptB ? ptB.y - 31 : 0;
+
+    if (ptB && verticalDist <= 36) {
+      if (aIsHigher) {
+        labelAY = ptA.y - 31;
+        labelBY = Math.min(plotB - pillH - 3, ptB.y + 11);
+      } else {
+        labelBY = ptB.y - 31;
+        labelAY = Math.min(plotB - pillH - 3, ptA.y + 11);
+      }
+    }
+
+    if (idx > 0 && avgStepX < 84) {
+      const prevAY = computedLabelAPos[idx - 1];
+      const prevBY = computedLabelBPos[idx - 1];
+      if (
+        Math.abs(labelAY - prevAY) < 23 ||
+        (ptB && Math.abs(labelAY - prevBY) < 23)
+      ) {
+        const altBelowA = Math.min(plotB - pillH - 3, ptA.y + 11);
+        const altAboveHighA = Math.max(plotT - 24, ptA.y - 54);
+        if (
+          Math.abs(altBelowA - labelBY) >= 22 &&
+          Math.abs(altBelowA - prevAY) >= 20
+        ) {
+          labelAY = altBelowA;
+        } else {
+          labelAY = altAboveHighA;
+        }
+      }
+      if (ptB) {
+        if (
+          Math.abs(labelBY - prevBY) < 23 ||
+          Math.abs(labelBY - prevAY) < 23 ||
+          Math.abs(labelBY - labelAY) < 23
+        ) {
+          const altBelowB = Math.min(plotB - pillH - 3, ptB.y + 11);
+          const altAboveHighB = Math.max(plotT - 24, ptB.y - 54);
+          if (
+            Math.abs(altBelowB - labelAY) >= 22 &&
+            Math.abs(altBelowB - prevBY) >= 20
+          ) {
+            labelBY = altBelowB;
+          } else if (Math.abs(altAboveHighB - labelAY) >= 22) {
+            labelBY = altAboveHighB;
+          }
+        }
+      }
+    }
+
+    computedLabelAPos.push(
+      Math.max(plotT - 24, Math.min(plotB - pillH - 3, labelAY))
+    );
+    computedLabelBPos.push(
+      Math.max(plotT - 24, Math.min(plotB - pillH - 3, labelBY))
+    );
+  });
+
   ptsA.forEach((ptA, idx) => {
     const ptB = ptsB[Math.min(idx, ptsB.length - 1)];
     const isSelected = idx === selectedIdx;
-    const showPill =
-      ptsA.length <= 7 || idx === 0 || idx === ptsA.length - 1 || isSelected;
 
     ctx.beginPath();
     ctx.arc(ptA.x, ptA.y, isSelected ? 7.5 : 5, 0, Math.PI * 2);
@@ -1371,47 +1474,37 @@ export function downloadCorrelationTrendPng(params: {
       ctx.stroke();
     }
 
-    if (showPill) {
-      const pillW = 58;
-      const pillH = 22;
-      const verticalDist = ptB ? Math.abs(ptA.y - ptB.y) : 999;
-      const aIsHigher = ptB ? ptA.y <= ptB.y : true;
-      let labelAY = ptA.y - 30;
-      let labelBY = ptB ? ptB.y - 30 : 0;
-      if (ptB && verticalDist <= 34) {
-        if (aIsHigher) {
-          labelAY = ptA.y - 30;
-          labelBY = Math.min(plotB - pillH - 4, ptB.y + 10);
-        } else {
-          labelBY = ptB.y - 30;
-          labelAY = Math.min(plotB - pillH - 4, ptA.y + 10);
-        }
-      }
+    const labelAY = computedLabelAPos[idx] ?? ptA.y - 31;
+    const labelBY = computedLabelBPos[idx] ?? (ptB ? ptB.y - 31 : 0);
 
-      drawRoundedRect(ctx, ptA.x - pillW / 2, labelAY, pillW, pillH, 7);
-      ctx.fillStyle = isSelected ? '#0284C7' : pal.pillBg;
+    ctx.font = '800 12px "Montserrat", sans-serif';
+    const valStrA = ptA.val.toString().replace('.', ',');
+    const pillWA = Math.max(52, ctx.measureText(valStrA).width + 18);
+
+    drawRoundedRect(ctx, ptA.x - pillWA / 2, labelAY, pillWA, pillH, 7);
+    ctx.fillStyle = isSelected ? '#0284C7' : pal.pillBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.accentText;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = isSelected ? '#FFFFFF' : pal.accentText;
+    ctx.textAlign = 'center';
+    ctx.fillText(valStrA, ptA.x, labelAY + 15);
+
+    if (ptB) {
+      const valStrB = ptB.val.toString().replace('.', ',');
+      const pillWB = Math.max(52, ctx.measureText(valStrB).width + 18);
+
+      drawRoundedRect(ctx, ptB.x - pillWB / 2, labelBY, pillWB, pillH, 7);
+      ctx.fillStyle = isSelected ? pal.teal : pal.pillBg;
       ctx.fill();
-      ctx.strokeStyle = pal.accentText;
+      ctx.strokeStyle = pal.teal;
       ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      ctx.fillStyle = isSelected ? '#FFFFFF' : pal.accentText;
-      ctx.font = '800 12px "Montserrat", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(ptA.val.toString().replace('.', ','), ptA.x, labelAY + 15);
-
-      if (ptB) {
-        drawRoundedRect(ctx, ptB.x - pillW / 2, labelBY, pillW, pillH, 7);
-        ctx.fillStyle = isSelected ? pal.teal : pal.pillBg;
-        ctx.fill();
-        ctx.strokeStyle = pal.teal;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        ctx.fillStyle = isSelected ? '#FFFFFF' : pal.teal;
-        ctx.font = '800 12px "Montserrat", sans-serif';
-        ctx.fillText(ptB.val.toString().replace('.', ','), ptB.x, labelBY + 15);
-      }
+      ctx.fillStyle = isSelected ? '#FFFFFF' : pal.teal;
+      ctx.fillText(valStrB, ptB.x, labelBY + 15);
     }
 
     ctx.fillStyle = isSelected ? pal.inkPrimary : pal.inkMuted;

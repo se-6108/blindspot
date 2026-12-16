@@ -130,7 +130,7 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
 
     // 1. Prioritize active indicators that also have multi-region benchmark matrices
     benchmarkMetrics.forEach((m) => {
-      if (activeStatIds.size > 0 && !activeStatIds.has(m.statistic_id)) return;
+      if (!activeStatIds.has(m.statistic_id)) return;
       seen.add(m.statistic_id);
       const nextVals = { ...m.regionValues };
       const nextDeltas = { ...m.regionYoYDelta };

@@ -695,6 +695,57 @@ function BlindspotDashboard() {
     [indicators, deletedIds]
   );
 
+  // Track statistic_ids whose primary Kapuas Hulu (6108) indicator was deleted
+  // or that have no active visible headline indicator remaining
+  const deletedHeadlineStatIds = useMemo(() => {
+    const deletedStats = new Set<string>();
+    INITIAL_INDICATORS.forEach((initInd) => {
+      if (
+        initInd.region_code === '6108' &&
+        initInd.default_theme !== BENCHMARK_REGION_THEME &&
+        deletedIds[initInd.id]
+      ) {
+        deletedStats.add(initInd.statistic_id);
+      }
+    });
+    return deletedStats;
+  }, [deletedIds]);
+
+  const activeHeadlineIndicators = useMemo(
+    () =>
+      headlineIndicators.filter(
+        (ind) =>
+          ind.is_show && !deletedHeadlineStatIds.has(ind.statistic_id)
+      ),
+    [headlineIndicators, deletedHeadlineStatIds]
+  );
+
+  const activeHeadlineStatIdSet = useMemo(
+    () => new Set(activeHeadlineIndicators.map((ind) => ind.statistic_id)),
+    [activeHeadlineIndicators]
+  );
+
+  const activeBenchmarkMetrics = useMemo(
+    () =>
+      benchmarkMetrics.filter(
+        (m) =>
+          !deletedHeadlineStatIds.has(m.statistic_id) &&
+          activeHeadlineStatIdSet.has(m.statistic_id)
+      ),
+    [benchmarkMetrics, deletedHeadlineStatIds, activeHeadlineStatIdSet]
+  );
+
+  const activeIndicatorsForCharts = useMemo(
+    () =>
+      indicators.filter(
+        (ind) =>
+          !deletedIds[ind.id] &&
+          !deletedHeadlineStatIds.has(ind.statistic_id) &&
+          (ind.default_theme === BENCHMARK_REGION_THEME || ind.is_show)
+      ),
+    [indicators, deletedIds, deletedHeadlineStatIds]
+  );
+
   // Region dropdown options for the main indicator filter bar (Kapuas Hulu, Kalbar, Nasional, Semua)
   const regionDropdownOptions: DropdownOption[] = useMemo(() => {
     const codesWithDirectCards = new Set(
@@ -1749,7 +1800,7 @@ function BlindspotDashboard() {
           isDarkMode={isDarkMode}
           onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
           indicators={indicators}
-          benchmarkMetrics={benchmarkMetrics}
+          benchmarkMetrics={activeBenchmarkMetrics}
           articles={visibleArticles}
           regions={regions}
           brandConfig={brandConfig}
@@ -2206,11 +2257,7 @@ function BlindspotDashboard() {
 
         {activeView === 'trend' && (
           <GapminderExplorerSection
-            indicators={
-              headlineIndicators.length > 1
-                ? headlineIndicators
-                : INITIAL_INDICATORS
-            }
+            indicators={activeHeadlineIndicators}
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
             isDarkMode={isDarkMode}
@@ -2221,8 +2268,8 @@ function BlindspotDashboard() {
 
         {activeView === 'benchmark' && (
           <RegionalBenchmarkSection
-            indicators={indicators}
-            benchmarkMetrics={benchmarkMetrics}
+            indicators={activeIndicatorsForCharts}
+            benchmarkMetrics={activeBenchmarkMetrics}
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
             isDarkMode={isDarkMode}
@@ -2237,8 +2284,8 @@ function BlindspotDashboard() {
 
         {activeView === 'canvas' && (
           <RegionalTrajectoryCanvasSection
-            indicators={indicators}
-            benchmarkMetrics={benchmarkMetrics}
+            indicators={activeIndicatorsForCharts}
+            benchmarkMetrics={activeBenchmarkMetrics}
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
             isDarkMode={isDarkMode}
@@ -2249,7 +2296,7 @@ function BlindspotDashboard() {
         {activeView === 'articles' && (
           <DataJournalismArticlesSection
             articles={visibleArticles}
-            indicators={headlineIndicators}
+            indicators={activeHeadlineIndicators}
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
             isDarkMode={isDarkMode}
@@ -2297,6 +2344,8 @@ function BlindspotDashboard() {
             isDarkMode,
             includeAiAnalysis: options?.includeAiAnalysis,
             aiAnalysis: options?.aiAnalysis,
+            customYears: options?.customYears,
+            customValues: options?.customValues,
           });
           showToast(
             options?.includeAiAnalysis && options?.aiAnalysis

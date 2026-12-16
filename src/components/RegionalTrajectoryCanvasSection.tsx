@@ -244,11 +244,17 @@ export const RegionalTrajectoryCanvasSection: React.FC<
   isDarkMode,
   onShowToast,
 }) => {
-  // 1. Build unified catalog combining all benchmarkMetrics + any multi-year indicators from Supabase/Admin
+  // 1. Build unified catalog combining active benchmarkMetrics + any multi-year indicators from Supabase/Admin
   const unifiedMetrics: UnifiedCanvasMetric[] = useMemo(() => {
     const map = new Map<string, UnifiedCanvasMetric>();
+    const activeHeadlineStatIds = new Set(
+      indicators
+        .filter((ind) => ind.default_theme !== 'benchmark_region' && ind.is_show)
+        .map((ind) => ind.statistic_id || ind.id)
+    );
 
     benchmarkMetrics.forEach((metric) => {
+      if (!activeHeadlineStatIds.has(metric.statistic_id)) return;
       let resolvedLatestYear = metric.latestYear || '2025';
       const yearlyByRegion: Record<string, Record<string, number>> = {};
 
@@ -368,6 +374,21 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     () => unifiedMetrics[0]?.statistic_id || 'stat_ekon_pdrb_growth'
   );
   const [selectedStatId2, setSelectedStatId2] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      unifiedMetrics.length > 0 &&
+      !unifiedMetrics.some((m) => m.statistic_id === selectedStatId)
+    ) {
+      setSelectedStatId(unifiedMetrics[0].statistic_id);
+    }
+    if (
+      selectedStatId2 &&
+      !unifiedMetrics.some((m) => m.statistic_id === selectedStatId2)
+    ) {
+      setSelectedStatId2(null);
+    }
+  }, [unifiedMetrics, selectedStatId, selectedStatId2]);
   const [lineStyle1, setLineStyle1] = useState<TrajectoryLineStyle>('solid');
   const [lineStyle2, setLineStyle2] = useState<TrajectoryLineStyle>('dashed');
 
