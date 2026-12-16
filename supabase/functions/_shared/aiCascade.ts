@@ -1,7 +1,10 @@
 export type ExternalProviderId =
+  | 'nvidia'
+  | 'cerebras'
   | 'groq'
   | 'openrouter'
-  | 'cerebras'
+  | 'mistral'
+  | 'sambanova'
   | 'deepseek'
   | 'openai'
   | 'custom';
@@ -128,6 +131,42 @@ export function cleanEnvSecret(name: string): string {
 export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
   const providers: ExternalProviderConfig[] = [];
 
+  // 1. NVIDIA NIM (~40 RPM free, no hard daily token cap — DeepSeek V3.2 / R1 / Qwen3 / Llama 3.3)
+  const nvidiaKey = cleanEnvSecret('NVIDIA_API_KEY');
+  if (nvidiaKey && nvidiaKey !== 'MY_NVIDIA_API_KEY') {
+    providers.push({
+      id: 'nvidia',
+      label: 'NVIDIA NIM',
+      endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      apiKey: nvidiaKey,
+      models: dedupeModels([
+        cleanEnvSecret('NVIDIA_MODEL'),
+        'deepseek-ai/deepseek-v3.2',
+        'qwen/qwen3-235b-a22b',
+        'deepseek-ai/deepseek-r1',
+        'meta/llama-3.3-70b-instruct',
+      ]),
+    });
+  }
+
+  // 2. Cerebras (1,000,000 tokens/day free, ultra-fast LPU/WSE inference)
+  const cerebrasKey = cleanEnvSecret('CEREBRAS_API_KEY');
+  if (cerebrasKey && cerebrasKey !== 'MY_CEREBRAS_API_KEY') {
+    providers.push({
+      id: 'cerebras',
+      label: 'Cerebras',
+      endpoint: 'https://api.cerebras.ai/v1/chat/completions',
+      apiKey: cerebrasKey,
+      models: dedupeModels([
+        cleanEnvSecret('CEREBRAS_MODEL'),
+        'gpt-oss-120b',
+        'qwen-3-235b-a22b-instruct-2507',
+        'llama-3.3-70b',
+      ]),
+    });
+  }
+
+  // 3. Groq (Multiple smart models ordered to spread TPM/TPD headroom)
   const groqKey = cleanEnvSecret('GROQ_API_KEY');
   if (groqKey && groqKey !== 'MY_GROQ_API_KEY') {
     providers.push({
@@ -137,14 +176,18 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
       apiKey: groqKey,
       models: dedupeModels([
         cleanEnvSecret('GROQ_MODEL'),
-        'openai/gpt-oss-120b',
+        'moonshotai/kimi-k2-instruct',
         'llama-3.3-70b-versatile',
+        'openai/gpt-oss-120b',
+        'meta-llama/llama-4-maverick-17b-128e-instruct',
         'qwen/qwen3-32b',
+        'openai/gpt-oss-20b',
         'llama-3.1-8b-instant',
       ]),
     });
   }
 
+  // 4. OpenRouter (includes openrouter/free auto-router across free frontier models)
   const openRouterKey = cleanEnvSecret('OPENROUTER_API_KEY');
   if (openRouterKey && openRouterKey !== 'MY_OPENROUTER_API_KEY') {
     const appUrl = cleanEnvSecret('APP_URL') || 'https://blindspot.kapuashulu.id';
@@ -156,8 +199,10 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
       models: dedupeModels([
         cleanEnvSecret('OPENROUTER_MODEL'),
         'deepseek/deepseek-chat-v3-0324:free',
+        'qwen/qwen3-235b-a22b:free',
         'meta-llama/llama-3.3-70b-instruct:free',
         'google/gemma-3-27b-it:free',
+        'openrouter/free',
       ]),
       extraHeaders: {
         'HTTP-Referer': appUrl,
@@ -166,14 +211,35 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  const cerebrasKey = cleanEnvSecret('CEREBRAS_API_KEY');
-  if (cerebrasKey && cerebrasKey !== 'MY_CEREBRAS_API_KEY') {
+  // 5. Mistral AI (La Plateforme free/experiment tier)
+  const mistralKey = cleanEnvSecret('MISTRAL_API_KEY');
+  if (mistralKey && mistralKey !== 'MY_MISTRAL_API_KEY') {
     providers.push({
-      id: 'cerebras',
-      label: 'Cerebras',
-      endpoint: 'https://api.cerebras.ai/v1/chat/completions',
-      apiKey: cerebrasKey,
-      models: dedupeModels([cleanEnvSecret('CEREBRAS_MODEL'), 'llama-3.3-70b']),
+      id: 'mistral',
+      label: 'Mistral',
+      endpoint: 'https://api.mistral.ai/v1/chat/completions',
+      apiKey: mistralKey,
+      models: dedupeModels([
+        cleanEnvSecret('MISTRAL_MODEL'),
+        'mistral-small-latest',
+        'mistral-large-latest',
+      ]),
+    });
+  }
+
+  // 6. SambaNova Cloud
+  const sambanovaKey = cleanEnvSecret('SAMBANOVA_API_KEY');
+  if (sambanovaKey && sambanovaKey !== 'MY_SAMBANOVA_API_KEY') {
+    providers.push({
+      id: 'sambanova',
+      label: 'SambaNova',
+      endpoint: 'https://api.sambanova.ai/v1/chat/completions',
+      apiKey: sambanovaKey,
+      models: dedupeModels([
+        cleanEnvSecret('SAMBANOVA_MODEL'),
+        'DeepSeek-V3-0324',
+        'Meta-Llama-3.3-70B-Instruct',
+      ]),
     });
   }
 
@@ -222,7 +288,8 @@ async function callExternalOpenAICompatible(
   provider: ExternalProviderConfig,
   systemPrompt: string,
   userPrompt: string,
-  temperature = 0.3
+  temperature = 0.3,
+  failureNotes?: string[]
 ): Promise<{ parsed: any; modelUsed: string }> {
   let lastError = new Error(`Provider ${provider.label} unavailable`);
 
@@ -231,6 +298,7 @@ async function callExternalOpenAICompatible(
       const isReasoningModel =
         model.includes('gpt-oss') ||
         model.includes('deepseek-r1') ||
+        model.includes('deepseek-v3.2') ||
         model.includes('qwen3') ||
         model.includes('qwq');
 
@@ -256,7 +324,7 @@ async function callExternalOpenAICompatible(
           ...(provider.extraHeaders || {}),
         },
         body: JSON.stringify(basePayload),
-        signal: AbortSignal.timeout(35000),
+        signal: AbortSignal.timeout(22000),
       });
 
       if (!response.ok) {
@@ -285,7 +353,12 @@ async function callExternalOpenAICompatible(
             return { parsed, modelUsed: model };
           }
         }
+        failureNotes?.push(`${provider.label}(${model}):HTTP_${response.status}`);
         lastError = new Error(`HTTP ${response.status} from ${provider.id} (${model})`);
+        // If API key itself is unauthorized (401/403), skip remaining models for this provider immediately
+        if (response.status === 401 || response.status === 403) {
+          break;
+        }
         continue;
       }
 
@@ -294,6 +367,8 @@ async function callExternalOpenAICompatible(
       const parsed = extractJsonFromText(content);
       return { parsed, modelUsed: model };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      failureNotes?.push(`${provider.label}(${model}):${msg.slice(0, 32)}`);
       lastError = err instanceof Error ? err : new Error(String(err));
     }
   }
@@ -424,11 +499,11 @@ export async function fetchRecentNewsGrounding(
     return b.timestamp - a.timestamp;
   });
 
-  const topItems = collected.slice(0, 6);
+  const topItems = collected.slice(0, 4);
   const promptSnippet = topItems
     .map(
       (item, idx) =>
-        `${idx + 1}. [${item.source}, ${item.dateLabel}] ${item.title}`
+        `${idx + 1}. [${item.source}, ${item.dateLabel}] ${item.title.slice(0, 110)}`
     )
     .join('\n');
 
@@ -507,31 +582,57 @@ export async function runSmartAiCascade(
     throw new Error('NO_AI_KEY_CONFIGURED');
   }
 
+  const failureNotes: string[] = [];
+
   const tryGemini = async (withSearchTool: boolean) => {
     if (!hasGeminiKey) return null;
-    const geminiModels = ['gemini-2.5-flash'];
+    const geminiModels = withSearchTool
+      ? ['gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite']
+      : [
+          'gemini-4-hydrogen',
+          'gemini-2.5-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-3.5-flash-lite',
+          'gemma-3-27b-it',
+        ];
+
     for (const model of geminiModels) {
       try {
+        const isGemma = model.startsWith('gemma-');
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model
         )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
 
-        const payload: Record<string, unknown> = {
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: enrichedUserPrompt }],
-            },
-          ],
-          generationConfig: withSearchTool
-            ? { temperature }
-            : { temperature, responseMimeType: 'application/json' },
-        };
+        const payload: Record<string, unknown> = isGemma
+          ? {
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `${systemPrompt}\n\n---\n\n${enrichedUserPrompt}`,
+                    },
+                  ],
+                },
+              ],
+              generationConfig: { temperature },
+            }
+          : {
+              systemInstruction: {
+                parts: [{ text: systemPrompt }],
+              },
+              contents: [
+                {
+                  role: 'user',
+                  parts: [{ text: enrichedUserPrompt }],
+                },
+              ],
+              generationConfig: withSearchTool
+                ? { temperature }
+                : { temperature, responseMimeType: 'application/json' },
+            };
 
-        if (withSearchTool) {
+        if (withSearchTool && !isGemma) {
           payload.tools = [{ google_search: {} }];
         }
 
@@ -539,10 +640,16 @@ export async function runSmartAiCascade(
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(35000),
+          signal: AbortSignal.timeout(22000),
         });
 
-        if (!resp.ok) continue;
+        if (!resp.ok) {
+          failureNotes.push(`Gemini(${model}):HTTP_${resp.status}`);
+          if (resp.status === 401 || resp.status === 403) {
+            break;
+          }
+          continue;
+        }
         const json: any = await resp.json();
         const rawText =
           json?.candidates?.[0]?.content?.parts
@@ -556,41 +663,47 @@ export async function runSmartAiCascade(
             groundingSources: mergeUniqueLinks(geminiLinks, newsLinks),
           };
         }
-      } catch {
-        // Try next strategy
+        failureNotes.push(`Gemini(${model}):INVALID_JSON`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        failureNotes.push(`Gemini(${model}):${msg.slice(0, 32)}`);
       }
     }
     return null;
   };
 
-  // When web search grounding is requested, prioritize Gemini 2.5 Flash + Google Search first
+  // When web search grounding is requested, try grounded Gemini first (skipped cleanly if quota exhausted)
   if (enableWebSearch && hasGeminiKey) {
     const groundedResult = await tryGemini(true);
     if (groundedResult) return groundedResult;
   }
 
-  // Cascade across configured external providers (enriched with verified live recent news RSS!)
+  // Cascade across configured external providers (NVIDIA NIM, Cerebras, Groq, OpenRouter, Mistral, SambaNova, etc.)
   for (const provider of configuredExternal) {
     try {
       const { parsed } = await callExternalOpenAICompatible(
         provider,
         systemPrompt,
         enrichedUserPrompt,
-        temperature
+        temperature,
+        failureNotes
       );
       if (parsed && validateParsed(parsed)) {
         return { parsed, groundingSources: newsLinks };
       }
+      failureNotes.push(`${provider.label}:INVALID_JSON`);
     } catch {
       // Automatically cascade to the next configured provider/model
     }
   }
 
-  // Final Gemini fallback (JSON mode without search tool)
+  // Final Gemini + Gemma 3 fallback (standard JSON / plain mode without search tool — taps high-RPD Flash-Lite & Gemma 3 27B quotas)
   if (hasGeminiKey) {
     const fallbackGemini = await tryGemini(false);
     if (fallbackGemini) return fallbackGemini;
   }
 
-  throw new Error('ALL_AI_MODELS_UNAVAILABLE');
+  throw new Error(
+    `ALL_AI_MODELS_UNAVAILABLE${failureNotes.length > 0 ? `:${failureNotes.slice(0, 6).join(',')}` : ''}`
+  );
 }

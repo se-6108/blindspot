@@ -190,13 +190,16 @@ Kembalikan HANYA objek JSON valid dengan struktur persis berikut:
     );
   } catch (err) {
     console.error('Error in ai-analyze-chart:', err);
-    const isMissingKey =
-      err instanceof Error && err.message === 'NO_AI_KEY_CONFIGURED';
+    const errMsg = err instanceof Error ? err.message : '';
+    const isMissingKey = errMsg === 'NO_AI_KEY_CONFIGURED';
+    const isQuotaHit = errMsg.includes('HTTP_429');
     return jsonResponse(
       {
         success: false,
         error: isMissingKey
-          ? 'API Key AI belum dipasang di Supabase. Buka Supabase Dashboard -> Edge Functions -> Secrets, lalu tambahkan GEMINI_API_KEY atau GROQ_API_KEY.'
+          ? 'API Key AI belum dipasang di Supabase. Buka Supabase Dashboard -> Edge Functions -> Secrets, lalu tambahkan NVIDIA_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY, atau GROQ_API_KEY.'
+          : isQuotaHit
+          ? 'Kuota sementara (RPM/TPD) seluruh model AI yang terpasang sedang tercapai. Tambah cadangan NVIDIA_API_KEY / CEREBRAS_API_KEY / OPENROUTER_API_KEY di Supabase Secrets agar otomatis lanjut tanpa jeda, atau tunggu 1 menit lalu coba lagi.'
           : 'Layanan analisis AI sedang sibuk atau API key AI tidak valid/habis kuota di Supabase Secrets. Silakan periksa dan coba lagi.',
       },
       503,
