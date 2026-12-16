@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -295,6 +295,12 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     }
   };
 
+  const headlineIndicators = useMemo(
+    () =>
+      indicators.filter((ind) => ind.default_theme !== 'benchmark_region'),
+    [indicators]
+  );
+
   useEffect(() => {
     setBrandDraft(brandConfig);
   }, [brandConfig]);
@@ -330,7 +336,9 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
         ...EMPTY_ARTICLE_TEMPLATE,
         id: `art_${Date.now().toString().slice(-6)}`,
         primary_indicator_id:
-          indicators[0]?.id || 'kh_6108_pertumbuhan_ekonomi',
+          headlineIndicators[0]?.id ||
+          indicators[0]?.id ||
+          'kh_6108_pertumbuhan_ekonomi',
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -338,7 +346,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
 
   if (!isOpen) return null;
 
-  const filteredAdminIndicators = indicators.filter((ind) => {
+  const filteredAdminIndicators = headlineIndicators.filter((ind) => {
     const q = indicatorSearch.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -495,7 +503,9 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
   const handleGenerateAiArticleDraft = async () => {
     setDraftErrorMsg('');
     setDraftStatusMsg('');
-    const chosen = indicators.filter((ind) => draftIndicatorIds.includes(ind.id));
+    const chosen = headlineIndicators.filter((ind) =>
+      draftIndicatorIds.includes(ind.id)
+    );
     if (chosen.length === 0) {
       setDraftErrorMsg(
         'Pilih minimal satu indikator di daftar ceklis untuk membuat draf artikel.'
@@ -1240,7 +1250,7 @@ ON CONFLICT (user_id) DO NOTHING;`}
                   : 'border-transparent text-neutral-500 dark:text-slate-400 hover:text-[#141414] dark:hover:text-white'
               }`}
             >
-              Kelola Indikator ({indicators.length})
+              Kelola Indikator ({headlineIndicators.length})
             </button>
 
             <button
@@ -2056,7 +2066,9 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <button
                         type="button"
                         onClick={() =>
-                          setDraftIndicatorIds(indicators.slice(0, 3).map((i) => i.id))
+                          setDraftIndicatorIds(
+                            headlineIndicators.slice(0, 3).map((i) => i.id)
+                          )
                         }
                         className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-slate-800 text-neutral-700 dark:text-slate-200 hover:bg-neutral-200 dark:hover:bg-slate-700 cursor-pointer"
                       >
@@ -2077,7 +2089,7 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       Ceklis Indikator Sumber Data ({draftIndicatorIds.length} dipilih):
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
-                      {indicators.map((ind) => {
+                      {headlineIndicators.map((ind) => {
                         const isChecked = draftIndicatorIds.includes(ind.id);
                         return (
                           <button
@@ -2439,7 +2451,7 @@ ON CONFLICT (user_id) DO NOTHING;`}
                         ariaLabel="Pilih Indikator Statistik untuk Artikel"
                         className="w-full"
                         menuWidthClass="w-full min-w-[280px]"
-                        options={indicators.map((ind) => ({
+                        options={headlineIndicators.map((ind) => ({
                           value: ind.id,
                           label: ind.name,
                           sublabel: `${ind.region_name} · ${ind.value} ${ind.unit}`,

@@ -1721,7 +1721,7 @@ Kembalikan HANYA JSON valid:
         )
       )
         .sort()
-        .slice(-8);
+        .slice(-15);
 
       const effectiveYears = targetYears.length > 0 ? targetYears : ['2025'];
       const primaryTargetYear = effectiveYears[effectiveYears.length - 1];

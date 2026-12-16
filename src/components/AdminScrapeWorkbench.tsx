@@ -87,7 +87,7 @@ function buildYearList(mode: PeriodMode, singleYr: string, startYr: string, endY
   const lo = Math.min(s, e);
   const hi = Math.max(s, e);
   const years: string[] = [];
-  for (let y = lo; y <= hi && years.length < 8; y++) {
+  for (let y = lo; y <= hi && years.length < 15; y++) {
     years.push(String(y));
   }
   return years.length > 0 ? years : ['2026'];
@@ -107,7 +107,10 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
     const benchmarkByStatId = new Map(
       benchmarkMetrics.map((m) => [m.statistic_id, m])
     );
-    const activeStatIds = new Set(indicators.map((ind) => ind.statistic_id));
+    const headlineIndicators = indicators.filter(
+      (ind) => ind.default_theme !== 'benchmark_region'
+    );
+    const activeStatIds = new Set(headlineIndicators.map((ind) => ind.statistic_id));
     const seen = new Set<string>();
     const list: {
       statistic_id: string;
@@ -131,11 +134,18 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
       const nextVals = { ...m.regionValues };
       const nextDeltas = { ...m.regionYoYDelta };
       const baseYear = m.latestYear || '2025';
+      const prevYrNum = parseInt(baseYear, 10) - 1;
       const byRegionYearly: Record<string, Record<string, number>> = {};
 
       Object.entries(m.regionValues).forEach(([regCode, val]) => {
         if (!byRegionYearly[regCode]) byRegionYearly[regCode] = {};
         byRegionYearly[regCode][baseYear] = val;
+        const d = m.regionYoYDelta[regCode];
+        if (typeof d === 'number' && Number.isFinite(d) && prevYrNum >= 2000) {
+          byRegionYearly[regCode][String(prevYrNum)] = Number(
+            (val - d).toFixed(m.decimals)
+          );
+        }
       });
 
       if (m.regionYearlyValues) {
@@ -192,8 +202,8 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
       });
     });
 
-    // 2. Include ALL remaining active indicators from database (so dropdown matches Kelola Indikator 100%)
-    indicators.forEach((ind) => {
+    // 2. Include ALL remaining active headline indicators from database (so dropdown matches Kelola Indikator 100%)
+    headlineIndicators.forEach((ind) => {
       if (seen.has(ind.statistic_id)) return;
       seen.add(ind.statistic_id);
       const matchingInds = indicators.filter((i) => i.statistic_id === ind.statistic_id);
@@ -990,19 +1000,36 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
                 );
               })}
 
-              <div className="rounded-xl px-3 py-2 border bg-white dark:bg-[#111827] border-neutral-200 dark:border-slate-700">
-                <div className="font-extrabold text-[#141414] dark:text-white">
-                  13 Kab/Kota Kalbar Lainnya
-                </div>
-                <div className="text-[11px] font-semibold text-neutral-500 dark:text-slate-400">
-                  {
-                    Object.keys(activeTarget.regionYearlyValues).filter(
-                      (c) => !['6108', '6100', '0000'].includes(c)
-                    ).length
-                  }
-                  /13 wilayah terisi di matriks grafik
-                </div>
-              </div>
+              {(() => {
+                const dbOtherCount = activeTarget.dbRegionCodes.filter(
+                  (c) => !['6108', '6100', '0000'].includes(c)
+                ).length;
+                const chartOtherCount = Object.keys(
+                  activeTarget.regionYearlyValues
+                ).filter((c) => !['6108', '6100', '0000'].includes(c)).length;
+                return (
+                  <div
+                    className={`rounded-xl px-3 py-2 border ${
+                      dbOtherCount > 0
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80'
+                        : 'bg-white dark:bg-[#111827] border-neutral-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="font-extrabold text-[#141414] dark:text-white">
+                      13 Kab/Kota Kalbar Lainnya
+                    </div>
+                    <div
+                      className={`text-[11px] font-semibold ${
+                        dbOtherCount > 0
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-neutral-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {dbOtherCount}/13 permanen di Supabase DB · {chartOtherCount}/13 di grafik
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -1259,8 +1286,8 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
                             DB Pembanding + Semua Grafik
                           </span>
                         ) : (
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300 border border-neutral-200 dark:border-slate-700">
-                            Matriks Perbandingan &amp; Animasi Tren
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                            DB Pembanding (Supabase) + Grafik
                           </span>
                         )}
                       </div>
@@ -1429,7 +1456,7 @@ export const AdminScrapeWorkbench: React.FC<AdminScrapeWorkbenchProps> = ({
           <div className="text-xs text-neutral-600 dark:text-slate-300">
             {!isAdmin ? (
               <span className="font-bold text-rose-700 dark:text-rose-300">
-                Masuk sebagai Google Admin terverifikasi di atas untuk menyimpan hasil verifikasi per tahun ke Cloud Firestore.
+                Masuk sebagai Admin terverifikasi di atas untuk menyimpan hasil verifikasi per tahun ke database Supabase.
               </span>
             ) : (
               <span>

@@ -258,8 +258,32 @@ export const RegionalTrajectoryCanvasSection: React.FC<
       });
     });
 
+    const mergeIndicatorIntoEntry = (
+      entry: UnifiedCanvasMetric,
+      ind: StrategicIndicator
+    ) => {
+      if (!entry.yearlyByRegion[ind.region_code]) {
+        entry.yearlyByRegion[ind.region_code] = {};
+      }
+      for (let i = 0; i < ind.historical_years.length; i++) {
+        const hy = String(ind.historical_years[i] || '').trim();
+        const hv = Number(ind.historical_values[i]);
+        if (/^\d{4}$/.test(hy) && Number.isFinite(hv)) {
+          entry.yearlyByRegion[ind.region_code][hy] = hv;
+        }
+      }
+      const parsedVal = parseFloat(ind.value);
+      if (/^\d{4}$/.test(ind.year) && !Number.isNaN(parsedVal)) {
+        entry.yearlyByRegion[ind.region_code][ind.year] = parsedVal;
+      }
+      if (ind.region_code === '6108' && ind.release_date) {
+        entry.releaseDate = ind.release_date;
+      }
+    };
+
+    // Pass 1: Headline visible indicators (create entry if not already in benchmarkMetrics)
     indicators.forEach((ind) => {
-      if (!ind.is_show) return;
+      if (ind.default_theme === 'benchmark_region' || !ind.is_show) return;
       const statId = ind.statistic_id || ind.id;
       let entry = map.get(statId);
       if (!entry) {
@@ -279,24 +303,16 @@ export const RegionalTrajectoryCanvasSection: React.FC<
         };
         map.set(statId, entry);
       }
+      mergeIndicatorIntoEntry(entry, ind);
+    });
 
-      if (!entry.yearlyByRegion[ind.region_code]) {
-        entry.yearlyByRegion[ind.region_code] = {};
-      }
-      for (let i = 0; i < ind.historical_years.length; i++) {
-        const hy = String(ind.historical_years[i] || '').trim();
-        const hv = Number(ind.historical_values[i]);
-        if (/^\d{4}$/.test(hy) && Number.isFinite(hv)) {
-          entry.yearlyByRegion[ind.region_code][hy] = hv;
-        }
-      }
-      const parsedVal = parseFloat(ind.value);
-      if (/^\d{4}$/.test(ind.year) && !Number.isNaN(parsedVal)) {
-        entry.yearlyByRegion[ind.region_code][ind.year] = parsedVal;
-      }
-      if (ind.region_code === '6108' && ind.release_date) {
-        entry.releaseDate = ind.release_date;
-      }
+    // Pass 2: Persisted non-core Kalbar district benchmark rows from Supabase DB
+    indicators.forEach((ind) => {
+      if (ind.default_theme !== 'benchmark_region') return;
+      const statId = ind.statistic_id || ind.id;
+      const entry = map.get(statId);
+      if (!entry) return;
+      mergeIndicatorIntoEntry(entry, ind);
     });
 
     const list: UnifiedCanvasMetric[] = [];

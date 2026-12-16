@@ -71,6 +71,7 @@ const BENCHMARK_STORAGE_KEY = 'blindspot_kalbar16_benchmarks_v1';
 const LOCAL_INDICATORS_STORAGE_KEY = 'blindspot_local_indicators_v1';
 const LOCAL_DELETED_INDICATORS_KEY = 'blindspot_local_deleted_indicators_v1';
 const DELETED_INDICATOR_MARKER = 'deleted';
+const BENCHMARK_REGION_THEME = 'benchmark_region';
 const DELETED_ARTICLE_MARKER = '__DELETED__';
 
 const DEFAULT_INDICATOR_IDS = new Set(INITIAL_INDICATORS.map((i) => i.id));
@@ -585,7 +586,7 @@ function BlindspotDashboard() {
               .from('indicators')
               .select('*')
               .eq('is_public', true)
-              .limit(100),
+              .limit(1000),
             supabase
               .from('articles')
               .select('*')
@@ -683,10 +684,23 @@ function BlindspotDashboard() {
     [regions, selectedRegionCode]
   );
 
+  // Headline indicators (excludes hidden benchmark-only regional comparison rows)
+  const headlineIndicators = useMemo(
+    () =>
+      indicators.filter(
+        (ind) =>
+          !deletedIds[ind.id] &&
+          ind.default_theme !== BENCHMARK_REGION_THEME
+      ),
+    [indicators, deletedIds]
+  );
+
   // Region dropdown options for the main indicator filter bar (Kapuas Hulu, Kalbar, Nasional, Semua)
   const regionDropdownOptions: DropdownOption[] = useMemo(() => {
     const codesWithDirectCards = new Set(
-      indicators.map((ind) => ind.region_code)
+      headlineIndicators
+        .filter((ind) => ind.is_show)
+        .map((ind) => ind.region_code)
     );
     const relevantRegions = regions.filter((r) =>
       codesWithDirectCards.has(r.code)
@@ -703,7 +717,7 @@ function BlindspotDashboard() {
         sublabel: 'Tampilkan seluruh wilayah & pembanding',
       },
     ];
-  }, [regions, indicators]);
+  }, [regions, headlineIndicators]);
 
   const filteredIndicators = useMemo(() => {
     const matching = indicators.filter((ind) => {
@@ -938,7 +952,7 @@ function BlindspotDashboard() {
     return { ok: true, savedToCloud: false, message: localMsg };
   };
 
-  // Apply verified staging updates (single-year or multi-year) from Admin BPS Scraper to benchmark charts + main indicator cards + Cloud Firestore
+  // Apply verified staging updates (single-year or multi-year) from Admin BPS Scraper to benchmark charts + ALL 16 regions in Supabase DB
   const handleApplyScrapedUpdatesToMainIndicators = async (
     statisticId: string,
     updatedRegionValues: Record<string, number>,
@@ -954,7 +968,11 @@ function BlindspotDashboard() {
       Object.entries(updatedYearlyByRegion).forEach(([regCode, yearMap]) => {
         const cleanMap: Record<string, number> = {};
         Object.entries(yearMap || {}).forEach(([yr, val]) => {
-          if (/^\d{4}$/.test(yr) && typeof val === 'number' && Number.isFinite(val)) {
+          if (
+            /^\d{4}$/.test(yr) &&
+            typeof val === 'number' &&
+            Number.isFinite(val)
+          ) {
             cleanMap[yr] = val;
           }
         });
@@ -974,9 +992,78 @@ function BlindspotDashboard() {
     const baseTemplateInd =
       indicators.find(
         (i) => i.statistic_id === statisticId && i.region_code === '6108'
-      ) || indicators.find((i) => i.statistic_id === statisticId);
+      ) ||
+      indicators.find(
+        (i) =>
+          i.statistic_id === statisticId &&
+          i.default_theme !== BENCHMARK_REGION_THEME
+      ) ||
+      indicators.find((i) => i.statistic_id === statisticId);
 
-    // 1. Update (or auto-register) multi-region benchmark matrix & persist locally
+    // Pre-build complete existing baseline yearly map per region from benchmarkMetrics (preserving BOTH baseYear AND implied baseYear-1!)
+    const existingBenchmarkMetric = benchmarkMetrics.find(
+      (m) => m.statistic_id === statisticId
+    );
+    const baselineYearlyByRegion: Record<string, Record<string, number>> = {};
+    if (existingBenchmarkMetric) {
+      const baseYear = existingBenchmarkMetric.latestYear || '2025';
+      const prevYrNum = parseInt(baseYear, 10) - 1;
+      Object.entries(existingBenchmarkMetric.regionValues).forEach(
+        ([regCode, val]) => {
+          if (typeof val !== 'number' || !Number.isFinite(val)) return;
+          if (!baselineYearlyByRegion[regCode]) {
+            baselineYearlyByRegion[regCode] = {};
+          }
+          baselineYearlyByRegion[regCode][baseYear] = val;
+          const d = existingBenchmarkMetric.regionYoYDelta[regCode];
+          if (typeof d === 'number' && Number.isFinite(d) && prevYrNum >= 2000) {
+            baselineYearlyByRegion[regCode][String(prevYrNum)] = Number(
+              (val - d).toFixed(existingBenchmarkMetric.decimals)
+            );
+          }
+        }
+      );
+      if (existingBenchmarkMetric.regionYearlyValues) {
+        Object.entries(existingBenchmarkMetric.regionYearlyValues).forEach(
+          ([yr, regMap]) => {
+            if (!/^\d{4}$/.test(yr)) return;
+            Object.entries(regMap || {}).forEach(([regCode, val]) => {
+              if (typeof val !== 'number' || !Number.isFinite(val)) return;
+              if (!baselineYearlyByRegion[regCode]) {
+                baselineYearlyByRegion[regCode] = {};
+              }
+              baselineYearlyByRegion[regCode][yr] = val;
+            });
+          }
+        );
+      }
+    }
+
+    // Also layer any existing Supabase DB indicators for this statisticId so NO historical year is ever lost!
+    indicators
+      .filter((i) => i.statistic_id === statisticId)
+      .forEach((indRow) => {
+        if (!baselineYearlyByRegion[indRow.region_code]) {
+          baselineYearlyByRegion[indRow.region_code] = {};
+        }
+        for (let i = 0; i < indRow.historical_years.length; i++) {
+          const cleanYr = String(indRow.historical_years[i] || '').trim();
+          const val = Number(indRow.historical_values[i]);
+          if (/^\d{4}$/.test(cleanYr) && Number.isFinite(val)) {
+            baselineYearlyByRegion[indRow.region_code][cleanYr] = val;
+          }
+        }
+        const headVal = parseFloat(indRow.value);
+        if (
+          /^\d{4}$/.test(indRow.year) &&
+          !Number.isNaN(headVal) &&
+          baselineYearlyByRegion[indRow.region_code][indRow.year] === undefined
+        ) {
+          baselineYearlyByRegion[indRow.region_code][indRow.year] = headVal;
+        }
+      });
+
+    // 1. Update (or auto-register) multi-region benchmark matrix & persist locally WITHOUT truncating prior years
     setBenchmarkMetrics((prev) => {
       let foundExisting = false;
       const updatedList = prev.map((m) => {
@@ -986,17 +1073,15 @@ function BlindspotDashboard() {
         const baseYear = m.latestYear || '2025';
         const nextYearly: Record<string, Record<string, number>> = {};
 
-        // Seed existing yearly data if present, plus baseline year snapshot so prior years aren't lost
-        if (m.regionYearlyValues) {
-          Object.entries(m.regionYearlyValues).forEach(([yr, regMap]) => {
-            nextYearly[yr] = { ...regMap };
+        // Seed ALL preserved years from baselineYearlyByRegion (includes regionYearlyValues + baseYear + baseYear-1 + DB rows)
+        Object.entries(baselineYearlyByRegion).forEach(([regCode, yearMap]) => {
+          Object.entries(yearMap).forEach(([yr, val]) => {
+            if (!nextYearly[yr]) nextYearly[yr] = {};
+            nextYearly[yr][regCode] = val;
           });
-        }
-        if (!nextYearly[baseYear]) {
-          nextYearly[baseYear] = { ...m.regionValues };
-        }
+        });
 
-        // Apply each selected (region_code, year, value) cleanly to its exact year bucket
+        // Overlay newly scraped (region_code, year, value) cleanly to its exact year bucket
         Object.entries(yearlyUpdatesByRegion).forEach(([regCode, yearMap]) => {
           Object.entries(yearMap).forEach(([yr, val]) => {
             if (!nextYearly[yr]) nextYearly[yr] = {};
@@ -1012,9 +1097,9 @@ function BlindspotDashboard() {
         const nextRegionValues = { ...m.regionValues };
         const nextRegionDeltas = { ...m.regionYoYDelta };
 
-        // Recompute latest regionValues & YoY delta from each region's newest available year
         const allRegCodes = new Set<string>([
           ...Object.keys(nextRegionValues),
+          ...Object.keys(baselineYearlyByRegion),
           ...Object.keys(yearlyUpdatesByRegion),
         ]);
         allRegCodes.forEach((regCode) => {
@@ -1028,7 +1113,9 @@ function BlindspotDashboard() {
             if (regYears.length >= 2) {
               const prevRegYr = regYears[regYears.length - 2];
               const prevVal = nextYearly[prevRegYr][regCode];
-              nextRegionDeltas[regCode] = Number((latestVal - prevVal).toFixed(m.decimals));
+              nextRegionDeltas[regCode] = Number(
+                (latestVal - prevVal).toFixed(m.decimals)
+              );
             } else if (updatedRegionDeltas[regCode] !== undefined) {
               nextRegionDeltas[regCode] = updatedRegionDeltas[regCode];
             }
@@ -1050,28 +1137,13 @@ function BlindspotDashboard() {
       if (!foundExisting && baseTemplateInd) {
         const nextYearly: Record<string, Record<string, number>> = {};
 
-        // Seed from any existing DB indicator rows sharing this statistic_id
-        indicators
-          .filter((i) => i.statistic_id === statisticId)
-          .forEach((indRow) => {
-            indRow.historical_years.forEach((yr, idx) => {
-              const cleanYr = String(yr || '').trim();
-              const val = Number(indRow.historical_values[idx]);
-              if (/^\d{4}$/.test(cleanYr) && Number.isFinite(val)) {
-                if (!nextYearly[cleanYr]) nextYearly[cleanYr] = {};
-                nextYearly[cleanYr][indRow.region_code] = val;
-              }
-            });
-            const headVal = parseFloat(indRow.value);
-            if (/^\d{4}$/.test(indRow.year) && !Number.isNaN(headVal)) {
-              if (!nextYearly[indRow.year]) nextYearly[indRow.year] = {};
-              if (nextYearly[indRow.year][indRow.region_code] === undefined) {
-                nextYearly[indRow.year][indRow.region_code] = headVal;
-              }
-            }
+        Object.entries(baselineYearlyByRegion).forEach(([regCode, yearMap]) => {
+          Object.entries(yearMap).forEach(([yr, val]) => {
+            if (!nextYearly[yr]) nextYearly[yr] = {};
+            nextYearly[yr][regCode] = val;
           });
+        });
 
-        // Overlay scraped updates
         Object.entries(yearlyUpdatesByRegion).forEach(([regCode, yearMap]) => {
           Object.entries(yearMap).forEach(([yr, val]) => {
             if (!nextYearly[yr]) nextYearly[yr] = {};
@@ -1087,10 +1159,10 @@ function BlindspotDashboard() {
         const nextRegionValues: Record<string, number> = {};
         const nextRegionDeltas: Record<string, number> = {};
 
-        const allRegCodes = new Set<string>(Object.keys(yearlyUpdatesByRegion));
-        Object.values(nextYearly).forEach((regMap) => {
-          Object.keys(regMap).forEach((code) => allRegCodes.add(code));
-        });
+        const allRegCodes = new Set<string>([
+          ...Object.keys(baselineYearlyByRegion),
+          ...Object.keys(yearlyUpdatesByRegion),
+        ]);
 
         let maxVal = 0;
         allRegCodes.forEach((regCode) => {
@@ -1125,7 +1197,8 @@ function BlindspotDashboard() {
           maxScale: Math.max(10, Math.ceil(maxVal * 1.25)),
           direction_semantics: dirSem,
           sourceNote: sourceNote || baseTemplateInd.notes || 'BPS Resmi',
-          releaseDate: releaseDate || baseTemplateInd.release_date || `${newestYear}-12-01`,
+          releaseDate:
+            releaseDate || baseTemplateInd.release_date || `${newestYear}-12-01`,
           latestYear: newestYear,
           regionValues: nextRegionValues,
           regionYoYDelta: nextRegionDeltas,
@@ -1141,9 +1214,15 @@ function BlindspotDashboard() {
       return next;
     });
 
-    // 2. Compute updated AND newly auto-created core level StrategicIndicators SYNCHRONOUSLY
-    const matchedToPersist: Array<{ ind: StrategicIndicator; isNew: boolean }> = [];
+    // 2. Build merged StrategicIndicator rows for ALL updated regions (Core 3 + ALL 13 other Kab/Kota Kalbar!)
+    //    so EVERY region's complete multi-year series persists permanently in Supabase without truncation!
+    const matchedToPersist: Array<{
+      ind: StrategicIndicator;
+      isNew: boolean;
+      isCore: boolean;
+    }> = [];
     const existingRegionCodesForStat = new Set<string>();
+    const CORE_LEVEL_SET = new Set(['6108', '6100', '0000']);
 
     const nextIndicators = indicators.map((ind) => {
       if (ind.statistic_id !== statisticId) return ind;
@@ -1151,11 +1230,18 @@ function BlindspotDashboard() {
       const regYearUpdates = yearlyUpdatesByRegion[ind.region_code];
       if (!regYearUpdates || Object.keys(regYearUpdates).length === 0) return ind;
 
+      // Strictly additive merge: baseline -> existing DB history -> new scraped years
       const historyMap = new Map<string, number>();
+      const baseRegMap = baselineYearlyByRegion[ind.region_code] || {};
+      Object.entries(baseRegMap).forEach(([yr, vl]) => {
+        if (/^\d{4}$/.test(yr) && Number.isFinite(vl)) {
+          historyMap.set(yr, Number(vl.toFixed(2)));
+        }
+      });
       for (let i = 0; i < ind.historical_years.length; i++) {
         const yr = String(ind.historical_years[i] || '').trim();
         const vl = Number(ind.historical_values[i]);
-        if (yr && Number.isFinite(vl)) {
+        if (/^\d{4}$/.test(yr) && Number.isFinite(vl)) {
           historyMap.set(yr, vl);
         }
       }
@@ -1172,9 +1258,10 @@ function BlindspotDashboard() {
         historyMap.set(yr, Number(val.toFixed(2)));
       });
 
+      // Keep up to 25 years (matches PostgreSQL schema limit <= 30 without truncating multi-year series!)
       const sortedEntries = Array.from(historyMap.entries())
         .sort((a, b) => a[0].localeCompare(b[0]))
-        .slice(-10);
+        .slice(-25);
 
       const nextHistYears = sortedEntries.map(([yr]) => yr);
       const nextHistValues = sortedEntries.map(([, val]) => val);
@@ -1202,36 +1289,58 @@ function BlindspotDashboard() {
 
       const updatedInd: StrategicIndicator = {
         ...ind,
-        value: latestVal.toFixed(2),
+        value: latestVal.toFixed(2).slice(0, 32),
         year: latestYr,
-        changes_in_point: nextDeltaPt,
-        changes_in_percent: nextDeltaPct,
-        notes: (sourceNote || ind.notes).slice(0, 500),
+        changes_in_point: String(nextDeltaPt).slice(0, 22),
+        changes_in_percent: String(nextDeltaPct).slice(0, 22),
+        notes: (sourceNote || ind.notes || '').slice(0, 750),
         release_date:
           latestYr === targetYear && releaseDate
-            ? releaseDate
+            ? releaseDate.slice(0, 38)
             : `${latestYr}-12-01`,
         historical_years: nextHistYears,
         historical_values: nextHistValues,
+        isPublic: true,
       };
-      matchedToPersist.push({ ind: updatedInd, isNew: false });
+      matchedToPersist.push({
+        ind: updatedInd,
+        isNew: false,
+        isCore: CORE_LEVEL_SET.has(ind.region_code),
+      });
       return updatedInd;
     });
 
-    // Auto-create missing core level rows (6108 Kapuas Hulu, 6100 Kalbar, 0000 Nasional)
-    // so scraping Kalbar or Nasional for ANY indicator immediately populates the DB & charts.
-    const CORE_LEVEL_CODES = ['6108', '6100', '0000'] as const;
+    // Auto-create durable Supabase rows for ANY missing region in yearlyUpdatesByRegion
+    // (both Core 3 levels AND all 13 other Kabupaten/Kota se-Kalimantan Barat!)
     if (baseTemplateInd) {
-      CORE_LEVEL_CODES.forEach((coreCode) => {
-        if (existingRegionCodesForStat.has(coreCode)) return;
-        const regYearUpdates = yearlyUpdatesByRegion[coreCode];
+      const cleanSlug = statisticId
+        .replace(/^stat_/, '')
+        .replace(/[^a-zA-Z0-9_]/g, '_')
+        .slice(0, 80);
+
+      Object.keys(yearlyUpdatesByRegion).forEach((regCode) => {
+        if (!/^\d{4}$/.test(regCode)) return;
+        if (existingRegionCodesForStat.has(regCode)) return;
+        const regYearUpdates = yearlyUpdatesByRegion[regCode];
         if (!regYearUpdates || Object.keys(regYearUpdates).length === 0) return;
 
-        const sortedEntries = Object.entries(regYearUpdates)
-          .filter(([yr, val]) => /^\d{4}$/.test(yr) && Number.isFinite(val))
+        // Seed existing baseline years first so partial re-scrapes NEVER drop prior years!
+        const historyMap = new Map<string, number>();
+        const baseRegMap = baselineYearlyByRegion[regCode] || {};
+        Object.entries(baseRegMap).forEach(([yr, vl]) => {
+          if (/^\d{4}$/.test(yr) && Number.isFinite(vl)) {
+            historyMap.set(yr, Number(vl.toFixed(2)));
+          }
+        });
+        Object.entries(regYearUpdates).forEach(([yr, val]) => {
+          if (/^\d{4}$/.test(yr) && Number.isFinite(val)) {
+            historyMap.set(yr, Number(val.toFixed(2)));
+          }
+        });
+
+        const sortedEntries = Array.from(historyMap.entries())
           .sort((a, b) => a[0].localeCompare(b[0]))
-          .slice(-10)
-          .map(([yr, val]) => [yr, Number(val.toFixed(2))] as [string, number]);
+          .slice(-25);
 
         if (sortedEntries.length === 0) return;
 
@@ -1253,84 +1362,123 @@ function BlindspotDashboard() {
             prevVal !== 0
               ? ((diff / Math.abs(prevVal)) * 100).toFixed(2)
               : '0.00';
-        } else if (updatedRegionDeltas[coreCode] !== undefined) {
-          nextDeltaPt = updatedRegionDeltas[coreCode].toFixed(2);
+        } else if (updatedRegionDeltas[regCode] !== undefined) {
+          nextDeltaPt = updatedRegionDeltas[regCode].toFixed(2);
         }
 
-        const regMeta = INITIAL_REGIONS.find((r) => r.code === coreCode);
-        const cleanSlug = statisticId.replace(/^stat_/, '').replace(/[^a-zA-Z0-9_]/g, '_');
-        const newLevelInd: StrategicIndicator = {
+        const isCoreLevel = CORE_LEVEL_SET.has(regCode);
+        const regMeta = INITIAL_REGIONS.find((r) => r.code === regCode);
+        // Deterministic ID guarantees re-scraping ALWAYS updates the exact same row (zero duplicates!)
+        const deterministicId = `${isCoreLevel ? 'ind' : 'bench'}_${regCode}_${cleanSlug}`.slice(
+          0,
+          120
+        );
+
+        const newRegionInd: StrategicIndicator = {
           ...baseTemplateInd,
-          id: `ind_${coreCode}_${cleanSlug}_${Date.now().toString(36)}`,
-          region_code: coreCode,
+          id: deterministicId,
+          statistic_id: statisticId.slice(0, 80),
+          name: (baseTemplateInd.name || statisticId).slice(0, 175),
+          unit: (baseTemplateInd.unit || '-').slice(0, 58),
+          region_code: regCode,
           region_level:
             regMeta?.level ||
-            (coreCode === '0000'
+            (regCode === '0000'
               ? 'Nasional'
-              : coreCode === '6100'
-                ? 'Provinsi'
-                : 'Kabupaten'),
-          region_name:
+              : regCode === '6100'
+              ? 'Provinsi'
+              : 'Kabupaten'),
+          region_name: (
             regMeta?.name ||
-            (coreCode === '0000'
+            (regCode === '0000'
               ? 'Nasional (Indonesia)'
-              : coreCode === '6100'
-                ? 'Provinsi Kalimantan Barat'
-                : 'Kabupaten Kapuas Hulu'),
-          value: latestVal.toFixed(2),
+              : regCode === '6100'
+              ? 'Provinsi Kalimantan Barat'
+              : `Wilayah ${regCode}`)
+          ).slice(0, 98),
+          value: latestVal.toFixed(2).slice(0, 32),
           year: latestYr,
-          changes_in_point: nextDeltaPt,
-          changes_in_percent: nextDeltaPct,
-          notes: (sourceNote || baseTemplateInd.notes).slice(0, 500),
+          changes_in_point: nextDeltaPt.slice(0, 22),
+          changes_in_percent: nextDeltaPct.slice(0, 22),
+          notes: (sourceNote || baseTemplateInd.notes || '').slice(0, 750),
+          description: (baseTemplateInd.description || '').slice(0, 1150),
+          hook_headline: (baseTemplateInd.hook_headline || '').slice(0, 250),
+          factfulness_myth: (baseTemplateInd.factfulness_myth || '').slice(0, 390),
+          factfulness_reality: (baseTemplateInd.factfulness_reality || '').slice(0, 490),
           release_date:
             latestYr === targetYear && releaseDate
-              ? releaseDate
+              ? releaseDate.slice(0, 38)
               : `${latestYr}-12-01`,
           historical_years: nextHistYears,
           historical_values: nextHistValues,
-          is_show: true,
+          is_show: isCoreLevel,
           isPublic: true,
-          default_theme: 'clean editorial',
+          default_theme: isCoreLevel ? 'clean editorial' : BENCHMARK_REGION_THEME,
         };
 
-        nextIndicators.push(newLevelInd);
-        matchedToPersist.push({ ind: newLevelInd, isNew: true });
+        nextIndicators.push(newRegionInd);
+        matchedToPersist.push({
+          ind: newRegionInd,
+          isNew: true,
+          isCore: isCoreLevel,
+        });
       });
     }
 
-    setIndicators(nextIndicators);
-
-    if (user && isAdmin && matchedToPersist.length > 0) {
-      let updatedCloudCount = 0;
-      let createdCloudCount = 0;
-      let firstError = '';
-      for (const item of matchedToPersist) {
-        const res = await handleSaveIndicator(item.ind, item.isNew);
-        if (res.ok && res.savedToCloud) {
-          if (item.isNew) {
-            createdCloudCount += 1;
-          } else {
-            updatedCloudCount += 1;
-          }
-        } else if (!res.ok && !firstError) {
-          firstError = res.message;
-        }
-      }
-      if (updatedCloudCount > 0 || createdCloudCount > 0) {
-        const parts: string[] = [];
-        if (updatedCloudCount > 0) parts.push(`${updatedCloudCount} level diperbarui`);
-        if (createdCloudCount > 0) parts.push(`${createdCloudCount} level baru otomatis dibuat`);
+    // 3. Persist ALL updated/created regions atomically to Supabase in a single batched upsert
+    if (supabase && isSupabaseConfigured && matchedToPersist.length > 0) {
+      if (!user || !isAdmin) {
         showToast(
-          `Tersimpan permanen ke Supabase (${parts.join(', ')}) & matriks lintas wilayah diperbarui.`
+          'Anda belum masuk sebagai Admin Supabase terverifikasi. Data hanya diperbarui sementara di browser.'
         );
-      } else if (firstError) {
-        showToast(firstError);
+        setIndicators(nextIndicators);
+        return;
       }
-    } else {
-      showToast(
-        'Matriks perbandingan & Animasi Tren diperbarui dengan data hasil verifikasi BPS.'
-      );
+
+      try {
+        const dbRows = matchedToPersist.map(({ ind }) =>
+          mapIndicatorToDb(ind, user.id)
+        );
+        const { error } = await supabase
+          .from('indicators')
+          .upsert(dbRows, { onConflict: 'id' });
+
+        if (error) throw error;
+
+        setIndicators(nextIndicators);
+        const coreCount = matchedToPersist.filter((m) => m.isCore).length;
+        const otherKabCount = matchedToPersist.length - coreCount;
+        const parts: string[] = [];
+        if (coreCount > 0) parts.push(`${coreCount} level utama`);
+        if (otherKabCount > 0) parts.push(`${otherKabCount} Kab/Kota Kalbar`);
+        showToast(
+          `Seri historis utuh tersimpan permanen ke Supabase (${parts.join(' + ')}) & grafik diperbarui.`
+        );
+      } catch (error: any) {
+        console.error('Supabase batch scrape save error:', error);
+        const rawErr = String(error?.message || '');
+        showToast(
+          rawErr.toLowerCase().includes('row-level security')
+            ? 'Ditolak RLS Supabase: pastikan akun Admin terdaftar di tabel public.admins.'
+            : `Gagal menyimpan seri scrape ke Supabase: ${rawErr || 'periksa format data & koneksi.'}`
+        );
+      }
+      return;
     }
+
+    // Local preview fallback (when Supabase env vars are absent)
+    setIndicators(nextIndicators);
+    try {
+      window.localStorage.setItem(
+        LOCAL_INDICATORS_STORAGE_KEY,
+        JSON.stringify(nextIndicators)
+      );
+    } catch {
+      // ignore storage error
+    }
+    showToast(
+      `Matriks perbandingan & Animasi Tren diperbarui (${matchedToPersist.length} wilayah, mode lokal).`
+    );
   };
 
   const handleResetDefaultBenchmarks = () => {
@@ -2059,7 +2207,9 @@ function BlindspotDashboard() {
         {activeView === 'trend' && (
           <GapminderExplorerSection
             indicators={
-              indicators.length > 1 ? indicators : INITIAL_INDICATORS
+              headlineIndicators.length > 1
+                ? headlineIndicators
+                : INITIAL_INDICATORS
             }
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
@@ -2099,7 +2249,7 @@ function BlindspotDashboard() {
         {activeView === 'articles' && (
           <DataJournalismArticlesSection
             articles={visibleArticles}
-            indicators={indicators}
+            indicators={headlineIndicators}
             brandName={brandConfig.brand_name}
             subBrand={brandConfig.sub_brand}
             isDarkMode={isDarkMode}

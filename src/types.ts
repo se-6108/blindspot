@@ -38,7 +38,7 @@ export const BLUEPRINT_CONSTRAINTS = {
   REGION_CODE_MAX_LENGTH: 16,
   REGION_CODE_PATTERN: /^[0-9]+$/,
   NOTES_MAX_LENGTH: 500,
-  HISTORICAL_MAX_ITEMS: 10,
+  HISTORICAL_MAX_ITEMS: 25,
   BRAND_NAME_MAX_LENGTH: 48,
   SUB_BRAND_MAX_LENGTH: 120,
   HERO_HOOK_MAX_LENGTH: 220,
@@ -76,7 +76,7 @@ export interface StrategicIndicator {
   year: string;
   release_date: string;
   notes: string;
-  default_theme: 'filled main' | 'clean editorial';
+  default_theme: 'filled main' | 'clean editorial' | 'benchmark_region';
   region_code: string;
   region_level: RegionLevel;
   region_name: string;

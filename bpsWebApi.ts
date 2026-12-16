@@ -702,13 +702,13 @@ export async function fetchBpsDynamicTableData(
           const matchEntry = thList.find((t) => t.label === dy);
           if (matchEntry) selectedMap.set(matchEntry.th_id, matchEntry);
         }
-        // Also include latest 6 available years for context & YoY calculation
-        for (const t of thList.slice(-6)) {
+        // Also include latest 12 available years for context & full historical continuity
+        for (const t of thList.slice(-12)) {
           selectedMap.set(t.th_id, t);
         }
         const selected = Array.from(selectedMap.values())
           .sort((a, b) => a.yearNum - b.yearNum)
-          .slice(-8);
+          .slice(-15);
 
         // Try colon-separated range first (1 request!) if >= 2 years
         if (selected.length >= 2) {
@@ -736,7 +736,7 @@ export async function fetchBpsDynamicTableData(
         const missingEntries = missingDesiredYears
           .map((y) => thList.find((t) => t.label === y))
           .filter((x): x is BpsYearEntry => Boolean(x))
-          .slice(0, 6);
+          .slice(0, 12);
         if (missingEntries.length > 0) {
           const extraPayloads: any[] = [json];
           for (let i = 0; i < missingEntries.length; i += 2) {
@@ -1628,8 +1628,8 @@ export async function queryOfficialBpsWebApi(params: {
           latest_available_year: sortedYears[sortedYears.length - 1] || matchedRow.latest_year,
           latest_available_value:
             sortedValues.length > 0 ? sortedValues[sortedValues.length - 1].toFixed(2) : '',
-          historical_years: sortedYears.slice(-10),
-          historical_values: sortedValues.slice(-10),
+          historical_years: sortedYears.slice(-25),
+          historical_values: sortedValues.slice(-25),
           yearly_values: mergedYearly,
           table_title: decoded.title,
           turvar_label: matchedRow.turvar_label || '',
