@@ -27,7 +27,7 @@ import {
   MultiRegionMetricDataset,
   REGION_COLOR_PALETTE,
 } from '../data/kapuasHulu6108Data';
-import { AiChartAnalysisResult, StrategicIndicator } from '../types';
+import { AiChartAnalysisResult, DirectionSemantics, StrategicIndicator } from '../types';
 import {
   evaluateChangeConnotation,
   formatIndonesianDate,
@@ -54,7 +54,7 @@ interface UnifiedCanvasMetric {
   title: string;
   unit: string;
   decimals: number;
-  direction_semantics: 'higher_is_better' | 'lower_is_better';
+  direction_semantics: DirectionSemantics;
   sourceNote: string;
   releaseDate: string;
   availableYears: string[];
@@ -559,6 +559,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     0.1
   );
   const [hoveredYearIdx, setHoveredYearIdx] = useState<number | null>(null);
+  const [hoveredPointKey, setHoveredPointKey] = useState<string | null>(null);
   const [showRegionDrawer, setShowRegionDrawer] = useState<boolean>(false);
   const [canvasAiAnalysis, setCanvasAiAnalysis] =
     useState<AiChartAnalysisResult | null>(null);
@@ -566,6 +567,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
 
   // Fullscreen state (native Fullscreen API + full-viewport fallback for iframes)
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
   const [isFallbackFullscreen, setIsFallbackFullscreen] =
     useState<boolean>(false);
@@ -582,6 +584,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     setPauseTargetIdx(null);
     setAnimProgress(maxStep);
     setHoveredYearIdx(null);
+    setHoveredPointKey(null);
     setCanvasAiAnalysis(null);
   }, [selectedStatId, selectedStatId2, maxStep]);
 
@@ -1228,6 +1231,203 @@ export const RegionalTrajectoryCanvasSection: React.FC<
     timelineYears,
   ]);
 
+  // Hover point value chips (ALL visible points in hovered year) + floating detail tooltip
+  const hoverOverlay = useMemo(() => {
+    if (hoveredYearIdx === null || isPlaying || !activeMetric) return null;
+    if (hoveredYearIdx < 0 || hoveredYearIdx >= timelineYears.length) return null;
+    const yr = timelineYears[hoveredYearIdx];
+    const colX = getX(hoveredYearIdx);
+
+    interface HoverChipItem {
+      key: string;
+      indicatorIndex: 1 | 2;
+      code: string;
+      shortName: string;
+      fullName: string;
+      hex: string;
+      val: number;
+      valFormatted: string;
+      unit: string;
+      indicatorTag: string;
+      indicatorTitle: string;
+      rawX: number;
+      rawY: number;
+      chipY: number;
+      isPrimary: boolean;
+      delta: number | null;
+      prevYear: string;
+      directionSemantics: DirectionSemantics;
+      decimals: number;
+    }
+
+    const collectFrom = (
+      items: CanvasSeriesItem[],
+      metric: UnifiedCanvasMetric,
+      indIdx: 1 | 2,
+      tag: string
+    ): HoverChipItem[] => {
+      const out: HoverChipItem[] = [];
+      items.forEach((it) => {
+        const pt = it.pts.find((p) => p.idx === hoveredYearIdx);
+        if (!pt || pt.idx > animProgress + 0.001) return;
+        const prevPts = it.pts.filter((p) => p.idx < hoveredYearIdx);
+        const prevPt = prevPts.length > 0 ? prevPts[prevPts.length - 1] : null;
+        out.push({
+          key: `${indIdx}-${it.code}`,
+          indicatorIndex: indIdx,
+          code: it.code,
+          shortName: it.shortName,
+          fullName: it.fullName,
+          hex: it.hex,
+          val: pt.val,
+          valFormatted: formatMetricNum(pt.val, metric.decimals),
+          unit: metric.unit,
+          indicatorTag: tag,
+          indicatorTitle: metric.title,
+          rawX: pt.x,
+          rawY: pt.y,
+          chipY: pt.y,
+          isPrimary: it.isPrimary,
+          delta: prevPt ? pt.val - prevPt.val : null,
+          prevYear: prevPt ? prevPt.year : '',
+          directionSemantics: metric.direction_semantics,
+          decimals: metric.decimals,
+        });
+      });
+      return out;
+    };
+
+    const chips: HoverChipItem[] = [
+      ...collectFrom(renderedData.items1, activeMetric, 1, shortLabel1),
+      ...(activeMetric2
+        ? collectFrom(renderedData.items2, activeMetric2, 2, shortLabel2)
+        : []),
+    ];
+
+    if (chips.length === 0) return null;
+
+    // Collision-avoidance vertically so every chip in the year column is readable
+    chips.sort((a, b) => a.rawY - b.rawY);
+    const minGap = 19;
+    const minYBound = padT + 10;
+    const maxYBound = padT + plotH - 10;
+    for (let i = 0; i < chips.length; i++) {
+      chips[i].chipY = Math.max(minYBound, Math.min(maxYBound, chips[i].rawY));
+    }
+    for (let i = 1; i < chips.length; i++) {
+      if (chips[i].chipY - chips[i - 1].chipY < minGap) {
+        chips[i].chipY = chips[i - 1].chipY + minGap;
+      }
+    }
+    if (chips[chips.length - 1].chipY > maxYBound) {
+      chips[chips.length - 1].chipY = maxYBound;
+      for (let i = chips.length - 2; i >= 0; i--) {
+        if (chips[i + 1].chipY - chips[i].chipY < minGap) {
+          chips[i].chipY = Math.max(minYBound, chips[i + 1].chipY - minGap);
+        }
+      }
+    }
+
+    const placeLeft = colX > plotR - 92;
+    const focused =
+      (hoveredPointKey && chips.find((c) => c.key === hoveredPointKey)) ||
+      chips.find((c) => c.isPrimary && c.indicatorIndex === 1) ||
+      chips[0];
+
+    return { yr, colX, chips, placeLeft, focused };
+  }, [
+    hoveredYearIdx,
+    hoveredPointKey,
+    isPlaying,
+    activeMetric,
+    activeMetric2,
+    timelineYears,
+    renderedData,
+    animProgress,
+    shortLabel1,
+    shortLabel2,
+    padT,
+    plotH,
+    plotR,
+  ]);
+
+  const handleSvgMouseMove = useCallback(
+    (e: React.MouseEvent<SVGSVGElement>) => {
+      if (isPlaying || timelineYears.length === 0 || !svgRef.current) return;
+      const svg = svgRef.current;
+      let svgX = 0;
+      let svgY = 0;
+      const ctm = svg.getScreenCTM();
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = e.clientX;
+        pt.y = e.clientY;
+        const local = pt.matrixTransform(ctm.inverse());
+        svgX = local.x;
+        svgY = local.y;
+      } else {
+        const rect = svg.getBoundingClientRect();
+        svgX = ((e.clientX - rect.left) / rect.width) * svgW;
+        svgY = ((e.clientY - rect.top) / rect.height) * svgH;
+      }
+
+      if (
+        svgX < padL - 28 ||
+        svgX > plotR + 28 ||
+        svgY < padT - 18 ||
+        svgY > padT + plotH + 44
+      ) {
+        setHoveredYearIdx(null);
+        setHoveredPointKey(null);
+        return;
+      }
+
+      let nearestIdx = 0;
+      let bestDistX = Infinity;
+      for (let i = 0; i < timelineYears.length; i++) {
+        if (i > animProgress + 0.001) continue;
+        const dx = Math.abs(getX(i) - svgX);
+        if (dx < bestDistX) {
+          bestDistX = dx;
+          nearestIdx = i;
+        }
+      }
+
+      setHoveredYearIdx(nearestIdx);
+
+      // Find closest visible data point in that year column
+      let closestKey: string | null = null;
+      let closestDist = 110;
+      const scanItems = (items: CanvasSeriesItem[], indIdx: 1 | 2) => {
+        items.forEach((it) => {
+          const pt = it.pts.find((p) => p.idx === nearestIdx);
+          if (!pt || pt.idx > animProgress + 0.001) return;
+          const dist = Math.hypot(pt.x - svgX, pt.y - svgY);
+          if (dist < closestDist) {
+            closestDist = dist;
+            closestKey = `${indIdx}-${it.code}`;
+          }
+        });
+      };
+      scanItems(renderedData.items1, 1);
+      if (activeMetric2) scanItems(renderedData.items2, 2);
+      setHoveredPointKey(closestKey);
+    },
+    [
+      isPlaying,
+      timelineYears,
+      svgW,
+      svgH,
+      padL,
+      plotR,
+      padT,
+      plotH,
+      animProgress,
+      renderedData,
+      activeMetric2,
+    ]
+  );
+
   // AI Analyzer context summary strings (includes Indikator 2 when active)
   const aiSummaryStrings = useMemo(() => {
     if (!activeMetric) return { seriesSummary: '', regionsSummary: '' };
@@ -1843,6 +2043,8 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                   Satuan: <strong>{activeMetric.unit}</strong> ·{' '}
                   {activeMetric.direction_semantics === 'lower_is_better'
                     ? 'Semakin rendah semakin baik'
+                    : activeMetric.direction_semantics === 'neutral'
+                    ? 'Netral / angka referensi kontekstual'
                     : 'Semakin tinggi semakin baik'}{' '}
                   · Rentang tersedia: {timelineYears[0]}–
                   {timelineYears[timelineYears.length - 1]}
@@ -2112,6 +2314,7 @@ export const RegionalTrajectoryCanvasSection: React.FC<
           }`}
         >
           <svg
+            ref={svgRef}
             viewBox={`0 0 ${svgW} ${svgH}`}
             className={
               isFullscreen
@@ -2120,7 +2323,11 @@ export const RegionalTrajectoryCanvasSection: React.FC<
             }
             role="img"
             aria-label={`Animasi tren ${activeMetric.title} lintas wilayah`}
-            onMouseLeave={() => setHoveredYearIdx(null)}
+            onMouseMove={handleSvgMouseMove}
+            onMouseLeave={() => {
+              setHoveredYearIdx(null);
+              setHoveredPointKey(null);
+            }}
           >
             <defs>
               <linearGradient
@@ -2590,6 +2797,271 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                 </g>
               );
             })}
+
+            {/* Hover Overlay: Value chips for ALL visible points in hovered year + Floating Detail Tooltip */}
+            {hoverOverlay && (
+              <g className="pointer-events-none select-none">
+                {/* Active column vertical hairline */}
+                <line
+                  x1={hoverOverlay.colX}
+                  x2={hoverOverlay.colX}
+                  y1={padT - 4}
+                  y2={padT + plotH}
+                  stroke={isDarkMode ? '#38BDF8' : '#0284C7'}
+                  strokeWidth={1.25}
+                  strokeOpacity={0.55}
+                />
+
+                {/* Collision-avoided numeric value chips for ALL points in the hovered year */}
+                {hoverOverlay.chips.map((chip) => {
+                  const isFocused = hoverOverlay.focused.key === chip.key;
+                  const chipLabel = isDualMode
+                    ? `${chip.indicatorTag}: ${chip.valFormatted}`
+                    : chip.valFormatted;
+                  const chipW = Math.max(42, chipLabel.length * 6.4 + 18);
+                  const chipH = 17;
+                  const chipX = hoverOverlay.placeLeft
+                    ? chip.rawX - 11 - chipW
+                    : chip.rawX + 11;
+                  const safeChipX = Math.max(padL + 2, Math.min(plotR - chipW - 2, chipX));
+                  const chipTop = chip.chipY - chipH / 2;
+
+                  return (
+                    <g key={`hover-chip-${chip.key}`}>
+                      {Math.abs(chip.chipY - chip.rawY) > 2 && (
+                        <line
+                          x1={chip.rawX}
+                          y1={chip.rawY}
+                          x2={hoverOverlay.placeLeft ? safeChipX + chipW : safeChipX}
+                          y2={chip.chipY}
+                          stroke={chip.hex}
+                          strokeWidth={0.9}
+                          strokeOpacity={0.45}
+                        />
+                      )}
+                      {isFocused && (
+                        <circle
+                          cx={chip.rawX}
+                          cy={chip.rawY}
+                          r={8.5}
+                          fill={chip.hex}
+                          fillOpacity={0.2}
+                          stroke={chip.hex}
+                          strokeWidth={1.4}
+                        />
+                      )}
+                      <rect
+                        x={safeChipX}
+                        y={chipTop}
+                        width={chipW}
+                        height={chipH}
+                        rx={5}
+                        fill={
+                          isFocused
+                            ? chip.hex
+                            : isDarkMode
+                            ? '#0F172A'
+                            : '#FFFFFF'
+                        }
+                        fillOpacity={isFocused ? 0.96 : 0.94}
+                        stroke={chip.hex}
+                        strokeWidth={isFocused ? 1.5 : 1.05}
+                      />
+                      <circle
+                        cx={safeChipX + 7}
+                        cy={chip.chipY}
+                        r={2.5}
+                        fill={isFocused ? '#FFFFFF' : chip.hex}
+                      />
+                      <text
+                        x={safeChipX + 13}
+                        y={chip.chipY + 3.4}
+                        fill={
+                          isFocused
+                            ? '#FFFFFF'
+                            : isDarkMode
+                            ? '#F1F5F9'
+                            : '#0F172A'
+                        }
+                        className="font-mono-tabular text-[10px] font-bold"
+                      >
+                        {chipLabel}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Single floating detailed tooltip for the point closest to cursor */}
+                {(() => {
+                  const f = hoverOverlay.focused;
+                  const conn =
+                    f.delta !== null
+                      ? evaluateChangeConnotation(f.delta, f.directionSemantics)
+                      : null;
+                  const statusLabel = conn
+                    ? conn.isNeutral
+                      ? 'Netral'
+                      : conn.isFavorable
+                      ? 'Membaik'
+                      : conn.isUnfavorable
+                      ? 'Memburuk'
+                      : 'Stabil'
+                    : '';
+                  const statusBg = conn?.isNeutral
+                    ? isDarkMode
+                      ? '#1E293B'
+                      : '#E0F2FE'
+                    : conn?.isFavorable
+                    ? isDarkMode
+                      ? '#064E3B'
+                      : '#ECFDF5'
+                    : conn?.isUnfavorable
+                    ? isDarkMode
+                      ? '#881337'
+                      : '#FFF1F2'
+                    : isDarkMode
+                    ? '#1E293B'
+                    : '#F1F5F9';
+                  const statusText = conn?.isNeutral
+                    ? isDarkMode
+                      ? '#BAE6FD'
+                      : '#0369A1'
+                    : conn?.isFavorable
+                    ? isDarkMode
+                      ? '#6EE7B7'
+                      : '#047857'
+                    : conn?.isUnfavorable
+                    ? isDarkMode
+                      ? '#FDA4AF'
+                      : '#BE123C'
+                    : isDarkMode
+                    ? '#CBD5E1'
+                    : '#475569';
+
+                  const boxW = 228;
+                  const boxH = f.delta !== null ? 86 : 64;
+                  // Position opposite side of the chips so tooltip never covers chips
+                  const preferredX = hoverOverlay.placeLeft
+                    ? Math.min(plotR - boxW - 6, hoverOverlay.colX + 18)
+                    : Math.max(padL + 6, hoverOverlay.colX - boxW - 18);
+                  const boxX = Math.max(
+                    padL + 6,
+                    Math.min(plotR - boxW - 6, preferredX)
+                  );
+                  const boxY = Math.max(
+                    padT + 8,
+                    Math.min(padT + plotH - boxH - 8, f.rawY - boxH / 2)
+                  );
+                  const truncatedIndTitle =
+                    f.indicatorTitle.length > 26
+                      ? `${f.indicatorTitle.slice(0, 25)}…`
+                      : f.indicatorTitle;
+                  const deltaStr =
+                    f.delta !== null
+                      ? `${f.delta > 0 ? '+' : ''}${formatMetricNum(
+                          f.delta,
+                          f.decimals
+                        )}${f.prevYear ? ` vs ${f.prevYear}` : ''}`
+                      : '';
+
+                  return (
+                    <g transform={`translate(${boxX}, ${boxY})`}>
+                      <rect
+                        x={0}
+                        y={2}
+                        width={boxW}
+                        height={boxH}
+                        rx={10}
+                        fill="#0F172A"
+                        fillOpacity={isDarkMode ? 0.5 : 0.1}
+                      />
+                      <rect
+                        x={0}
+                        y={0}
+                        width={boxW}
+                        height={boxH}
+                        rx={10}
+                        fill={isDarkMode ? '#0F172A' : '#FFFFFF'}
+                        fillOpacity={0.97}
+                        stroke={isDarkMode ? '#334155' : '#CBD5E1'}
+                        strokeWidth={1.1}
+                      />
+                      <circle cx={14} cy={17} r={4} fill={f.hex} />
+                      <text
+                        x={24}
+                        y={20.5}
+                        fill={isDarkMode ? '#F8FAFC' : '#0F172A'}
+                        className="text-[11px] font-extrabold"
+                      >
+                        {f.fullName.length > 24
+                          ? `${f.fullName.slice(0, 23)}…`
+                          : f.fullName}
+                      </text>
+                      <text
+                        x={boxW - 10}
+                        y={20}
+                        textAnchor="end"
+                        fill={isDarkMode ? '#94A3B8' : '#64748B'}
+                        className="font-mono-tabular text-[10px] font-bold"
+                      >
+                        {hoverOverlay.yr}
+                      </text>
+                      <text
+                        x={10}
+                        y={36}
+                        fill={isDarkMode ? '#94A3B8' : '#64748B'}
+                        className="text-[10px] font-semibold"
+                      >
+                        {isDualMode ? `${f.indicatorTag} · ${truncatedIndTitle}` : truncatedIndTitle}
+                      </text>
+                      <text
+                        x={10}
+                        y={55}
+                        fill={isDarkMode ? '#F8FAFC' : '#0F172A'}
+                        className="font-mono-tabular text-[13.5px] font-black"
+                      >
+                        {f.valFormatted}{' '}
+                        <tspan
+                          fill={isDarkMode ? '#94A3B8' : '#64748B'}
+                          className="text-[10px] font-semibold"
+                        >
+                          {f.unit}
+                        </tspan>
+                      </text>
+                      {f.delta !== null && (
+                        <g transform="translate(10, 63)">
+                          <text
+                            x={0}
+                            y={12}
+                            fill={isDarkMode ? '#CBD5E1' : '#334155'}
+                            className="font-mono-tabular text-[10px] font-bold"
+                          >
+                            YoY: {deltaStr}
+                          </text>
+                          <rect
+                            x={boxW - 84}
+                            y={0}
+                            width={64}
+                            height={16}
+                            rx={5}
+                            fill={statusBg}
+                          />
+                          <text
+                            x={boxW - 52}
+                            y={11.2}
+                            textAnchor="middle"
+                            fill={statusText}
+                            className="text-[9.5px] font-extrabold"
+                          >
+                            {statusLabel}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })()}
+              </g>
+            )}
           </svg>
         </div>
 
@@ -2825,7 +3297,9 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                           {row.delta !== null && (
                             <span
                               className={`inline-flex items-center gap-0.5 text-[10.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md shrink-0 ${
-                                connotation1?.isFavorable
+                                connotation1?.isNeutral
+                                  ? 'bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border border-sky-200/80 dark:border-slate-600'
+                                  : connotation1?.isFavorable
                                   ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
                                   : connotation1?.isUnfavorable
                                   ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
@@ -2881,7 +3355,9 @@ export const RegionalTrajectoryCanvasSection: React.FC<
                               {row.delta2 !== null && (
                                 <span
                                   className={`inline-flex items-center gap-0.5 text-[10.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded-md shrink-0 ${
-                                    connotation2?.isFavorable
+                                    connotation2?.isNeutral
+                                      ? 'bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border border-sky-200/80 dark:border-slate-600'
+                                      : connotation2?.isFavorable
                                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
                                       : connotation2?.isUnfavorable
                                       ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'

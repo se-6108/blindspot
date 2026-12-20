@@ -128,13 +128,22 @@ export function cleanEnvSecret(name: string): string {
     .trim();
 }
 
-export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
-  const providers: ExternalProviderConfig[] = [];
+export interface TieredModelStep {
+  provider: ExternalProviderConfig;
+  model: string;
+  tier: 1 | 2 | 3;
+}
 
-  // 1. NVIDIA NIM (~40 RPM free, no hard daily token cap — DeepSeek V3.2 / R1 / Qwen3 / Llama 3.3)
+export function getConfiguredExternalProviderMap(): Map<
+  ExternalProviderId,
+  ExternalProviderConfig
+> {
+  const map = new Map<ExternalProviderId, ExternalProviderConfig>();
+
+  // NVIDIA NIM (~40 RPM free, no hard daily token cap)
   const nvidiaKey = cleanEnvSecret('NVIDIA_API_KEY');
   if (nvidiaKey && nvidiaKey !== 'MY_NVIDIA_API_KEY') {
-    providers.push({
+    map.set('nvidia', {
       id: 'nvidia',
       label: 'NVIDIA NIM',
       endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
@@ -149,27 +158,27 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  // 2. Cerebras (1,000,000 tokens/day free, ultra-fast LPU/WSE inference)
+  // Cerebras (1,000,000 tokens/day free, ultra-fast inference)
   const cerebrasKey = cleanEnvSecret('CEREBRAS_API_KEY');
   if (cerebrasKey && cerebrasKey !== 'MY_CEREBRAS_API_KEY') {
-    providers.push({
+    map.set('cerebras', {
       id: 'cerebras',
       label: 'Cerebras',
       endpoint: 'https://api.cerebras.ai/v1/chat/completions',
       apiKey: cerebrasKey,
       models: dedupeModels([
         cleanEnvSecret('CEREBRAS_MODEL'),
-        'gpt-oss-120b',
         'qwen-3-235b-a22b-instruct-2507',
+        'gpt-oss-120b',
         'llama-3.3-70b',
       ]),
     });
   }
 
-  // 3. Groq (Multiple smart models ordered to spread TPM/TPD headroom)
+  // Groq
   const groqKey = cleanEnvSecret('GROQ_API_KEY');
   if (groqKey && groqKey !== 'MY_GROQ_API_KEY') {
-    providers.push({
+    map.set('groq', {
       id: 'groq',
       label: 'Groq',
       endpoint: 'https://api.groq.com/openai/v1/chat/completions',
@@ -177,8 +186,8 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
       models: dedupeModels([
         cleanEnvSecret('GROQ_MODEL'),
         'moonshotai/kimi-k2-instruct',
-        'llama-3.3-70b-versatile',
         'openai/gpt-oss-120b',
+        'llama-3.3-70b-versatile',
         'meta-llama/llama-4-maverick-17b-128e-instruct',
         'qwen/qwen3-32b',
         'openai/gpt-oss-20b',
@@ -187,11 +196,11 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  // 4. OpenRouter (includes openrouter/free auto-router across free frontier models)
+  // OpenRouter
   const openRouterKey = cleanEnvSecret('OPENROUTER_API_KEY');
   if (openRouterKey && openRouterKey !== 'MY_OPENROUTER_API_KEY') {
     const appUrl = cleanEnvSecret('APP_URL') || 'https://blindspot.kapuashulu.id';
-    providers.push({
+    map.set('openrouter', {
       id: 'openrouter',
       label: 'OpenRouter',
       endpoint: 'https://openrouter.ai/api/v1/chat/completions',
@@ -211,26 +220,26 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  // 5. Mistral AI (La Plateforme free/experiment tier)
+  // Mistral AI
   const mistralKey = cleanEnvSecret('MISTRAL_API_KEY');
   if (mistralKey && mistralKey !== 'MY_MISTRAL_API_KEY') {
-    providers.push({
+    map.set('mistral', {
       id: 'mistral',
       label: 'Mistral',
       endpoint: 'https://api.mistral.ai/v1/chat/completions',
       apiKey: mistralKey,
       models: dedupeModels([
         cleanEnvSecret('MISTRAL_MODEL'),
-        'mistral-small-latest',
         'mistral-large-latest',
+        'mistral-small-latest',
       ]),
     });
   }
 
-  // 6. SambaNova Cloud
+  // SambaNova Cloud
   const sambanovaKey = cleanEnvSecret('SAMBANOVA_API_KEY');
   if (sambanovaKey && sambanovaKey !== 'MY_SAMBANOVA_API_KEY') {
-    providers.push({
+    map.set('sambanova', {
       id: 'sambanova',
       label: 'SambaNova',
       endpoint: 'https://api.sambanova.ai/v1/chat/completions',
@@ -245,7 +254,7 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const deepseekKey = cleanEnvSecret('DEEPSEEK_API_KEY');
   if (deepseekKey && deepseekKey !== 'MY_DEEPSEEK_API_KEY') {
-    providers.push({
+    map.set('deepseek', {
       id: 'deepseek',
       label: 'DeepSeek',
       endpoint: 'https://api.deepseek.com/chat/completions',
@@ -256,7 +265,7 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const openaiKey = cleanEnvSecret('OPENAI_API_KEY');
   if (openaiKey && openaiKey !== 'MY_OPENAI_API_KEY') {
-    providers.push({
+    map.set('openai', {
       id: 'openai',
       label: 'OpenAI',
       endpoint: 'https://api.openai.com/v1/chat/completions',
@@ -272,7 +281,7 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     const normalizedEndpoint = customBaseUrl.endsWith('/chat/completions')
       ? customBaseUrl
       : `${customBaseUrl.replace(/\/+$/, '')}/chat/completions`;
-    providers.push({
+    map.set('custom', {
       id: 'custom',
       label: 'External AI',
       endpoint: normalizedEndpoint,
@@ -281,99 +290,169 @@ export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  return providers;
+  return map;
 }
 
-async function callExternalOpenAICompatible(
+export function getConfiguredExternalProviders(): ExternalProviderConfig[] {
+  return Array.from(getConfiguredExternalProviderMap().values());
+}
+
+/**
+ * Builds a strict smartest-first cross-provider execution queue:
+ * Tier 1: Flagship reasoning/frontier models across all configured keys (DeepSeek V3.2, Qwen3-235B, DeepSeek-R1, Kimi K2, GPT-OSS-120B, Mistral Large, DeepSeek Direct)
+ * Tier 2: Strong 70B / Maverick / Mistral Small workhorses
+ * Tier 3: High-quota safety-net models (Gemma 3 27B / Qwen3-32B / GPT-OSS-20B / Llama 8B / openrouter/free)
+ */
+function buildTieredExternalQueue(
+  providerMap: Map<ExternalProviderId, ExternalProviderConfig>
+): TieredModelStep[] {
+  const queue: TieredModelStep[] = [];
+  const seen = new Set<string>();
+
+  const pushIfConfigured = (
+    providerId: ExternalProviderId,
+    model: string | undefined,
+    tier: 1 | 2 | 3
+  ) => {
+    const trimmed = model?.trim();
+    const provider = providerMap.get(providerId);
+    if (!provider || !trimmed) return;
+    const key = `${providerId}::${trimmed}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    queue.push({ provider, model: trimmed, tier });
+  };
+
+  // Explicit user model overrides first in Tier 1
+  pushIfConfigured('nvidia', cleanEnvSecret('NVIDIA_MODEL'), 1);
+  pushIfConfigured('cerebras', cleanEnvSecret('CEREBRAS_MODEL'), 1);
+  pushIfConfigured('groq', cleanEnvSecret('GROQ_MODEL'), 1);
+  pushIfConfigured('openrouter', cleanEnvSecret('OPENROUTER_MODEL'), 1);
+  pushIfConfigured('mistral', cleanEnvSecret('MISTRAL_MODEL'), 1);
+  pushIfConfigured('sambanova', cleanEnvSecret('SAMBANOVA_MODEL'), 1);
+  pushIfConfigured('custom', cleanEnvSecret('EXTERNAL_AI_MODEL'), 1);
+
+  // TIER 1: Flagship Frontier Models across providers
+  pushIfConfigured('nvidia', 'deepseek-ai/deepseek-v3.2', 1);
+  pushIfConfigured('cerebras', 'qwen-3-235b-a22b-instruct-2507', 1);
+  pushIfConfigured('nvidia', 'qwen/qwen3-235b-a22b', 1);
+  pushIfConfigured('deepseek', 'deepseek-chat', 1);
+  pushIfConfigured('cerebras', 'gpt-oss-120b', 1);
+  pushIfConfigured('nvidia', 'deepseek-ai/deepseek-r1', 1);
+  pushIfConfigured('groq', 'moonshotai/kimi-k2-instruct', 1);
+  pushIfConfigured('groq', 'openai/gpt-oss-120b', 1);
+  pushIfConfigured('sambanova', 'DeepSeek-V3-0324', 1);
+  pushIfConfigured('mistral', 'mistral-large-latest', 1);
+  pushIfConfigured('openrouter', 'deepseek/deepseek-chat-v3-0324:free', 1);
+  pushIfConfigured('openrouter', 'qwen/qwen3-235b-a22b:free', 1);
+  pushIfConfigured('openai', 'gpt-4o-mini', 1);
+
+  // TIER 2: Strong 70B / Maverick / Mistral Small Workhorses
+  pushIfConfigured('groq', 'llama-3.3-70b-versatile', 2);
+  pushIfConfigured('nvidia', 'meta/llama-3.3-70b-instruct', 2);
+  pushIfConfigured('cerebras', 'llama-3.3-70b', 2);
+  pushIfConfigured('groq', 'meta-llama/llama-4-maverick-17b-128e-instruct', 2);
+  pushIfConfigured('sambanova', 'Meta-Llama-3.3-70B-Instruct', 2);
+  pushIfConfigured('mistral', 'mistral-small-latest', 2);
+  pushIfConfigured('openrouter', 'meta-llama/llama-3.3-70b-instruct:free', 2);
+
+  // TIER 3: High-Quota Safety Net
+  pushIfConfigured('openrouter', 'google/gemma-3-27b-it:free', 3);
+  pushIfConfigured('openrouter', 'openrouter/free', 3);
+  pushIfConfigured('groq', 'qwen/qwen3-32b', 3);
+  pushIfConfigured('groq', 'openai/gpt-oss-20b', 3);
+  pushIfConfigured('groq', 'llama-3.1-8b-instant', 3);
+
+  return queue;
+}
+
+async function callSingleExternalModel(
   provider: ExternalProviderConfig,
+  model: string,
   systemPrompt: string,
   userPrompt: string,
   temperature = 0.3,
-  failureNotes?: string[]
-): Promise<{ parsed: any; modelUsed: string }> {
-  let lastError = new Error(`Provider ${provider.label} unavailable`);
+  failureNotes?: string[],
+  deadProviders?: Set<ExternalProviderId>
+): Promise<{ parsed: any; modelUsed: string } | null> {
+  if (deadProviders?.has(provider.id)) return null;
 
-  for (const model of provider.models) {
-    try {
-      const isReasoningModel =
-        model.includes('gpt-oss') ||
-        model.includes('deepseek-r1') ||
-        model.includes('deepseek-v3.2') ||
-        model.includes('qwen3') ||
-        model.includes('qwq');
+  try {
+    const isReasoningModel =
+      model.includes('gpt-oss') ||
+      model.includes('deepseek-r1') ||
+      model.includes('deepseek-v3.2') ||
+      model.includes('qwen3') ||
+      model.includes('qwen-3') ||
+      model.includes('qwq');
 
-      const basePayload: Record<string, unknown> = {
-        model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature,
-      };
-      if (!isReasoningModel) {
-        basePayload.response_format = { type: 'json_object' };
-      } else if (model.includes('gpt-oss')) {
-        basePayload.reasoning_effort = 'low';
-      }
-
-      const response = await fetch(provider.endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${provider.apiKey}`,
-          ...(provider.extraHeaders || {}),
-        },
-        body: JSON.stringify(basePayload),
-        signal: AbortSignal.timeout(22000),
-      });
-
-      if (!response.ok) {
-        if ((response.status === 400 || response.status === 422) && !isReasoningModel) {
-          const retryRes = await fetch(provider.endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${provider.apiKey}`,
-              ...(provider.extraHeaders || {}),
-            },
-            body: JSON.stringify({
-              model,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt },
-              ],
-              temperature,
-            }),
-            signal: AbortSignal.timeout(35000),
-          });
-          if (retryRes.ok) {
-            const retryJson: any = await retryRes.json();
-            const content = retryJson?.choices?.[0]?.message?.content || '{}';
-            const parsed = extractJsonFromText(content);
-            return { parsed, modelUsed: model };
-          }
-        }
-        failureNotes?.push(`${provider.label}(${model}):HTTP_${response.status}`);
-        lastError = new Error(`HTTP ${response.status} from ${provider.id} (${model})`);
-        // If API key itself is unauthorized (401/403), skip remaining models for this provider immediately
-        if (response.status === 401 || response.status === 403) {
-          break;
-        }
-        continue;
-      }
-
-      const data: any = await response.json();
-      const content = data?.choices?.[0]?.message?.content || '{}';
-      const parsed = extractJsonFromText(content);
-      return { parsed, modelUsed: model };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      failureNotes?.push(`${provider.label}(${model}):${msg.slice(0, 32)}`);
-      lastError = err instanceof Error ? err : new Error(String(err));
+    const basePayload: Record<string, unknown> = {
+      model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature,
+    };
+    if (!isReasoningModel) {
+      basePayload.response_format = { type: 'json_object' };
+    } else if (model.includes('gpt-oss')) {
+      basePayload.reasoning_effort = 'low';
     }
-  }
 
-  throw lastError;
+    const response = await fetch(provider.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${provider.apiKey}`,
+        ...(provider.extraHeaders || {}),
+      },
+      body: JSON.stringify(basePayload),
+      signal: AbortSignal.timeout(22000),
+    });
+
+    if (!response.ok) {
+      if ((response.status === 400 || response.status === 422) && !isReasoningModel) {
+        const retryRes = await fetch(provider.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${provider.apiKey}`,
+            ...(provider.extraHeaders || {}),
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature,
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (retryRes.ok) {
+          const retryJson: any = await retryRes.json();
+          const content = retryJson?.choices?.[0]?.message?.content || '{}';
+          const parsed = extractJsonFromText(content);
+          return { parsed, modelUsed: model };
+        }
+      }
+      failureNotes?.push(`${provider.label}(${model}):HTTP_${response.status}`);
+      if (response.status === 401 || response.status === 403) {
+        deadProviders?.add(provider.id);
+      }
+      return null;
+    }
+
+    const data: any = await response.json();
+    const content = data?.choices?.[0]?.message?.content || '{}';
+    const parsed = extractJsonFromText(content);
+    return { parsed, modelUsed: model };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    failureNotes?.push(`${provider.label}(${model}):${msg.slice(0, 32)}`);
+    return null;
+  }
 }
 
 function decodeXmlEntities(text: string): string {
@@ -574,29 +653,23 @@ export async function runSmartAiCascade(
     }
   }
 
-  const configuredExternal = getConfiguredExternalProviders();
+  const providerMap = getConfiguredExternalProviderMap();
+  const tieredQueue = buildTieredExternalQueue(providerMap);
   const geminiKey = cleanEnvSecret('GEMINI_API_KEY');
   const hasGeminiKey = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
 
-  if (configuredExternal.length === 0 && !hasGeminiKey) {
+  if (tieredQueue.length === 0 && !hasGeminiKey) {
     throw new Error('NO_AI_KEY_CONFIGURED');
   }
 
   const failureNotes: string[] = [];
+  const deadProviders = new Set<ExternalProviderId>();
+  let geminiUnauthorized = false;
 
-  const tryGemini = async (withSearchTool: boolean) => {
-    if (!hasGeminiKey) return null;
-    const geminiModels = withSearchTool
-      ? ['gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite']
-      : [
-          'gemini-4-hydrogen',
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-3.5-flash-lite',
-          'gemma-3-27b-it',
-        ];
+  const tryGeminiModelList = async (models: string[], withSearchTool: boolean) => {
+    if (!hasGeminiKey || geminiUnauthorized) return null;
 
-    for (const model of geminiModels) {
+    for (const model of models) {
       try {
         const isGemma = model.startsWith('gemma-');
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -646,6 +719,7 @@ export async function runSmartAiCascade(
         if (!resp.ok) {
           failureNotes.push(`Gemini(${model}):HTTP_${resp.status}`);
           if (resp.status === 401 || resp.status === 403) {
+            geminiUnauthorized = true;
             break;
           }
           continue;
@@ -672,36 +746,70 @@ export async function runSmartAiCascade(
     return null;
   };
 
-  // When web search grounding is requested, try grounded Gemini first (skipped cleanly if quota exhausted)
-  if (enableWebSearch && hasGeminiKey) {
-    const groundedResult = await tryGemini(true);
-    if (groundedResult) return groundedResult;
-  }
-
-  // Cascade across configured external providers (NVIDIA NIM, Cerebras, Groq, OpenRouter, Mistral, SambaNova, etc.)
-  for (const provider of configuredExternal) {
-    try {
-      const { parsed } = await callExternalOpenAICompatible(
-        provider,
+  const runTier = async (tier: 1 | 2 | 3) => {
+    const steps = tieredQueue.filter((s) => s.tier === tier);
+    for (const step of steps) {
+      const res = await callSingleExternalModel(
+        step.provider,
+        step.model,
         systemPrompt,
         enrichedUserPrompt,
         temperature,
-        failureNotes
+        failureNotes,
+        deadProviders
       );
-      if (parsed && validateParsed(parsed)) {
-        return { parsed, groundingSources: newsLinks };
+      if (res && validateParsed(res.parsed)) {
+        return { parsed: res.parsed, groundingSources: newsLinks };
       }
-      failureNotes.push(`${provider.label}:INVALID_JSON`);
-    } catch {
-      // Automatically cascade to the next configured provider/model
+      if (res) {
+        failureNotes.push(`${step.provider.label}(${step.model}):INVALID_JSON`);
+      }
     }
+    return null;
+  };
+
+  // TIER 0: Live Web-Grounded Frontier Gemini (when web search is enabled)
+  if (enableWebSearch && hasGeminiKey) {
+    const groundedResult = await tryGeminiModelList(
+      ['gemini-4-hydrogen', 'gemini-2.5-flash'],
+      true
+    );
+    if (groundedResult) return groundedResult;
   }
 
-  // Final Gemini + Gemma 3 fallback (standard JSON / plain mode without search tool — taps high-RPD Flash-Lite & Gemma 3 27B quotas)
+  // TIER 1: Smartest Flagship Models across configured providers (DeepSeek V3.2, Qwen3-235B, R1, GPT-OSS-120B, Kimi K2, Mistral Large)
+  const tier1Result = await runTier(1);
+  if (tier1Result) return tier1Result;
+
+  // Ungrounded Frontier Gemini (in case Google Search grounding hit separate tool quota or web search was disabled)
   if (hasGeminiKey) {
-    const fallbackGemini = await tryGemini(false);
-    if (fallbackGemini) return fallbackGemini;
+    const frontierGemini = await tryGeminiModelList(
+      ['gemini-4-hydrogen', 'gemini-2.5-flash'],
+      false
+    );
+    if (frontierGemini) return frontierGemini;
   }
+
+  // TIER 2: Strong Mid-Tier Workhorses (Llama 3.3 70B / Llama 4 Maverick / Mistral Small / Flash-Lite)
+  const tier2Result = await runTier(2);
+  if (tier2Result) return tier2Result;
+
+  if (hasGeminiKey) {
+    const liteGemini = await tryGeminiModelList(
+      ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'],
+      false
+    );
+    if (liteGemini) return liteGemini;
+  }
+
+  // TIER 3: High-Quota Safety Net (Gemma 3 27B / OpenRouter Auto-Free / Qwen3-32B / GPT-OSS-20B / Llama 8B)
+  if (hasGeminiKey) {
+    const gemmaSafety = await tryGeminiModelList(['gemma-3-27b-it'], false);
+    if (gemmaSafety) return gemmaSafety;
+  }
+
+  const tier3Result = await runTier(3);
+  if (tier3Result) return tier3Result;
 
   throw new Error(
     `ALL_AI_MODELS_UNAVAILABLE${failureNotes.length > 0 ? `:${failureNotes.slice(0, 6).join(',')}` : ''}`

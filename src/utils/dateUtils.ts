@@ -55,14 +55,16 @@ export function formatIndonesianDate(rawDate?: string): string {
 }
 
 /**
- * Evaluates whether a numeric change is favorable (good connotation -> Green)
- * or unfavorable (bad connotation -> Red) based on indicator direction_semantics.
+ * Evaluates whether a numeric change is favorable (good connotation -> Green),
+ * unfavorable (bad connotation -> Red), or neutral/informational (Blue-Slate).
  *
  * Examples:
  * - Kemiskinan / Pengangguran / Gini Ratio (`lower_is_better`):
  *   Turun (deltaNum < 0) -> isFavorable = true (GREEN), Naik (deltaNum > 0) -> isUnfavorable = true (RED)
  * - Pertumbuhan Ekonomi / IPM / UHH (`higher_is_better`):
  *   Naik (deltaNum > 0) -> isFavorable = true (GREEN), Turun (deltaNum < 0) -> isUnfavorable = true (RED)
+ * - Garis Kemiskinan / Jumlah Penduduk / Harga Acuan (`neutral`):
+ *   Always informational Blue-Slate (`isNeutral = true`, `isFavorable = false`, `isUnfavorable = false`)
  */
 export function evaluateChangeConnotation(
   deltaNum: number,
@@ -72,9 +74,20 @@ export function evaluateChangeConnotation(
   isDown: boolean;
   isFavorable: boolean;
   isUnfavorable: boolean;
+  isNeutral: boolean;
 } {
   const isUp = deltaNum > 0;
   const isDown = deltaNum < 0;
+
+  if (directionSemantics === 'neutral') {
+    return {
+      isUp,
+      isDown,
+      isFavorable: false,
+      isUnfavorable: false,
+      isNeutral: true,
+    };
+  }
 
   if (directionSemantics === 'lower_is_better') {
     return {
@@ -82,6 +95,7 @@ export function evaluateChangeConnotation(
       isDown,
       isFavorable: isDown,
       isUnfavorable: isUp,
+      isNeutral: false,
     };
   }
 
@@ -90,5 +104,6 @@ export function evaluateChangeConnotation(
     isDown,
     isFavorable: isUp,
     isUnfavorable: isDown,
+    isNeutral: false,
   };
 }

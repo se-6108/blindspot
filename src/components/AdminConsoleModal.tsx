@@ -55,7 +55,22 @@ import {
   RegionInfo,
   StrategicIndicator,
 } from '../types';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  ClipboardPaste,
+} from 'lucide-react';
 import { formatIndonesianDate } from '../utils/dateUtils';
+import {
+  checkUnitValuePlausibility,
+  formatCleanNumberString,
+  inferSuggestedDirectionSemantics,
+  parseExcelSeriesPaste,
+  parseLocalizedNumber,
+  SeriesRowItem,
+  STANDARD_CHANGES_UNITS,
+  STANDARD_PRIMARY_UNITS,
+} from '../utils/indicatorValidation';
 import { AdminScrapeWorkbench } from './AdminScrapeWorkbench';
 import { CustomDropdown } from './CustomDropdown';
 import { NewIndicatorScrapeBar } from './NewIndicatorScrapeBar';
@@ -217,12 +232,21 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     EMPTY_INDICATOR_TEMPLATE
   );
   const [isCreatingNew, setIsCreatingNew] = useState<boolean>(true);
-  const [historyYearsInput, setHistoryYearsInput] = useState<string>(
-    '2021, 2022, 2023, 2024, 2025'
-  );
-  const [historyValuesInput, setHistoryValuesInput] = useState<string>(
-    '4.10, 4.25, 4.40, 4.50, 4.77'
-  );
+  const [seriesRows, setSeriesRows] = useState<SeriesRowItem[]>([
+    { year: '2021', value: '4.10' },
+    { year: '2022', value: '4.25' },
+    { year: '2023', value: '4.40' },
+    { year: '2024', value: '4.50' },
+    { year: '2025', value: '4.77' },
+  ]);
+  const [showExcelPaste, setShowExcelPaste] = useState<boolean>(false);
+  const [excelPasteText, setExcelPasteText] = useState<string>('');
+  const [excelPasteFeedback, setExcelPasteFeedback] = useState<{
+    type: 'ok' | 'warn';
+    message: string;
+  } | null>(null);
+  const [isCustomPrimaryUnit, setIsCustomPrimaryUnit] = useState<boolean>(false);
+  const [isCustomChangesUnit, setIsCustomChangesUnit] = useState<boolean>(false);
 
   // Article CRUD State
   const [articleForm, setArticleForm] = useState<DataJournalismArticle>(
@@ -314,15 +338,38 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
       setActiveTab('indicators');
       setIsCreatingNew(false);
       setFormData(initialEditIndicator);
-      setHistoryYearsInput(initialEditIndicator.historical_years.join(', '));
-      setHistoryValuesInput(initialEditIndicator.historical_values.join(', '));
+      setSeriesRows(
+        initialEditIndicator.historical_years.map((yr, idx) => ({
+          year: yr,
+          value:
+            initialEditIndicator.historical_values[idx] !== undefined
+              ? String(initialEditIndicator.historical_values[idx])
+              : '',
+        }))
+      );
+      setIsCustomPrimaryUnit(
+        !STANDARD_PRIMARY_UNITS.some((u) => u.value === initialEditIndicator.unit)
+      );
+      setIsCustomChangesUnit(
+        !STANDARD_CHANGES_UNITS.some((u) => u.value === initialEditIndicator.changes_unit)
+      );
+      setShowExcelPaste(false);
+      setExcelPasteFeedback(null);
       setValidationError('');
     } else {
       setIsCreatingNew(true);
-      setFormData({
+      const fresh = {
         ...EMPTY_INDICATOR_TEMPLATE,
         id: `kh_6108_${Date.now().toString().slice(-6)}`,
-      });
+      };
+      setFormData(fresh);
+      setSeriesRows(
+        fresh.historical_years.map((yr) => ({ year: yr, value: '' }))
+      );
+      setIsCustomPrimaryUnit(false);
+      setIsCustomChangesUnit(false);
+      setShowExcelPaste(false);
+      setExcelPasteFeedback(null);
     }
 
     if (initialEditArticle) {
@@ -357,11 +404,108 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     );
   });
 
+  const buildRowsFromIndicator = (ind: StrategicIndicator): SeriesRowItem[] => {
+    const len = Math.max(ind.historical_years.length, 1);
+    return Array.from({ length: len }, (_, idx) => ({
+      year: ind.historical_years[idx] || ind.year || '',
+      value:
+        ind.historical_values[idx] !== undefined
+          ? formatCleanNumberString(ind.historical_values[idx])
+          : '',
+    }));
+  };
+
+  const syncSeriesRowsToForm = (nextRows: SeriesRowItem[]) => {
+    setSeriesRows(nextRows);
+    const validPairs = nextRows
+      .map((r) => ({
+        year: r.year.trim(),
+        num: parseLocalizedNumber(r.value),
+      }))
+      .filter((p) => /^\d{4}$/.test(p.year) && p.num !== null) as {
+      year: string;
+      num: number;
+    }[];
+    if (validPairs.length === 0) return;
+
+    const latest = validPairs[validPairs.length - 1];
+    const prev = validPairs.length >= 2 ? validPairs[validPairs.length - 2] : null;
+    const diffPt = prev ? latest.num - prev.num : 0;
+    const diffPct = prev && prev.num !== 0 ? (diffPt / Math.abs(prev.num)) * 100 : 0;
+
+    setFormData((prevForm) => ({
+      ...prevForm,
+      year: latest.year,
+      value: formatCleanNumberString(latest.num),
+      changes_in_point: prev ? diffPt.toFixed(2) : '0.00',
+      changes_in_percent: prev ? diffPct.toFixed(2) : '0.00',
+      historical_years: validPairs.map((p) => p.year),
+      historical_values: validPairs.map((p) => p.num),
+    }));
+  };
+
+  const handleSortSeriesRows = () => {
+    const sorted = [...seriesRows].sort((a, b) => {
+      const ya = parseInt(a.year, 10);
+      const yb = parseInt(b.year, 10);
+      if (Number.isNaN(ya) && Number.isNaN(yb)) return 0;
+      if (Number.isNaN(ya)) return 1;
+      if (Number.isNaN(yb)) return -1;
+      return ya - yb;
+    });
+    syncSeriesRowsToForm(sorted);
+  };
+
+  const handleAddSeriesRow = () => {
+    const numericYears = seriesRows
+      .map((r) => parseInt(r.year, 10))
+      .filter((n) => !Number.isNaN(n) && n >= 1990 && n <= 2040);
+    const nextYr =
+      numericYears.length > 0 ? String(Math.max(...numericYears) + 1) : '2025';
+    setSeriesRows((prev) => [...prev, { year: nextYr, value: '' }]);
+  };
+
+  const handleImportExcelText = (rawText: string) => {
+    const { rows, skippedLines } = parseExcelSeriesPaste(rawText);
+    if (rows.length === 0) {
+      setExcelPasteFeedback({
+        type: 'warn',
+        message:
+          'Tidak ditemukan pasangan Tahun dan Nilai yang valid. Pastikan format dua kolom seperti "2024\\t589.450" atau "2024; 6,16".',
+      });
+      return;
+    }
+    const mergedMap = new Map<string, string>();
+    seriesRows.forEach((r) => {
+      if (/^\d{4}$/.test(r.year.trim()) && r.value.trim() !== '') {
+        mergedMap.set(r.year.trim(), r.value.trim());
+      }
+    });
+    rows.forEach((r) => mergedMap.set(r.year, r.value));
+    const mergedRows = Array.from(mergedMap.entries())
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .slice(-BLUEPRINT_CONSTRAINTS.HISTORICAL_MAX_ITEMS)
+      .map(([year, value]) => ({ year, value }));
+
+    syncSeriesRowsToForm(mergedRows);
+    setExcelPasteText('');
+    setExcelPasteFeedback({
+      type: skippedLines.length > 0 ? 'warn' : 'ok',
+      message:
+        skippedLines.length > 0
+          ? `${rows.length} baris berhasil diimpor (${skippedLines.length} baris dilewati karena tidak terbaca).`
+          : `${rows.length} baris data deret tahun berhasil diimpor ke tabel.`,
+    });
+  };
+
   const handleSelectIndicatorForEdit = (ind: StrategicIndicator) => {
     setIsCreatingNew(false);
     setFormData(ind);
-    setHistoryYearsInput(ind.historical_years.join(', '));
-    setHistoryValuesInput(ind.historical_values.join(', '));
+    setSeriesRows(buildRowsFromIndicator(ind));
+    setIsCustomPrimaryUnit(!STANDARD_PRIMARY_UNITS.some((u) => u.value === ind.unit));
+    setIsCustomChangesUnit(!STANDARD_CHANGES_UNITS.some((u) => u.value === ind.changes_unit));
+    setShowExcelPaste(false);
+    setExcelPasteFeedback(null);
     setValidationError('');
     setConfirmDeleteId(null);
     setIndicatorFeedback(null);
@@ -374,8 +518,11 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
       id: `kh_6108_${Date.now().toString().slice(-6)}`,
     };
     setFormData(fresh);
-    setHistoryYearsInput(fresh.historical_years.join(', '));
-    setHistoryValuesInput(fresh.historical_values.join(', '));
+    setSeriesRows(fresh.historical_years.map((yr) => ({ year: yr, value: '' })));
+    setIsCustomPrimaryUnit(false);
+    setIsCustomChangesUnit(false);
+    setShowExcelPaste(false);
+    setExcelPasteFeedback(null);
     setValidationError('');
     setConfirmDeleteId(null);
     setIndicatorFeedback(null);
@@ -403,8 +550,9 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
             id: `kh_6108_${Date.now().toString().slice(-6)}`,
           };
           setFormData(fresh);
-          setHistoryYearsInput(fresh.historical_years.join(', '));
-          setHistoryValuesInput(fresh.historical_values.join(', '));
+          setSeriesRows(fresh.historical_years.map((yr) => ({ year: yr, value: '' })));
+          setIsCustomPrimaryUnit(false);
+          setIsCustomChangesUnit(false);
         }
       }
     } finally {
@@ -444,6 +592,8 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
         ? [parsedChosenNum]
         : [0];
 
+    const nextUnit = res.unit || formData.unit;
+    const nextChangesUnit = res.changes_unit || formData.changes_unit;
     setFormData((prev) => ({
       ...prev,
       id: isCreatingNew ? `${res.region_code}_${safeSlug}` : prev.id,
@@ -451,9 +601,9 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
       name: res.indicator_name,
       category: res.category,
       value: chosenVal || prev.value,
-      unit: res.unit || prev.unit,
+      unit: nextUnit,
       direction_semantics: res.direction_semantics,
-      changes_unit: res.changes_unit,
+      changes_unit: nextChangesUnit,
       changes_in_point: res.changes_in_point || '0.00',
       changes_in_percent: res.changes_in_percent || '0.00',
       period: res.period || 'Januari-Desember',
@@ -470,8 +620,17 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
       historical_years: nextHistYears,
       historical_values: nextHistValues,
     }));
-    setHistoryYearsInput(nextHistYears.join(', '));
-    setHistoryValuesInput(nextHistValues.join(', '));
+    setSeriesRows(
+      nextHistYears.map((yr, idx) => ({
+        year: yr,
+        value:
+          nextHistValues[idx] !== undefined
+            ? formatCleanNumberString(nextHistValues[idx])
+            : '',
+      }))
+    );
+    setIsCustomPrimaryUnit(!STANDARD_PRIMARY_UNITS.some((u) => u.value === nextUnit));
+    setIsCustomChangesUnit(!STANDARD_CHANGES_UNITS.some((u) => u.value === nextChangesUnit));
     setValidationError('');
   };
 
@@ -606,17 +765,22 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     e.preventDefault();
     setValidationError('');
 
-    const parsedYears = historyYearsInput
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, BLUEPRINT_CONSTRAINTS.HISTORICAL_MAX_ITEMS);
+    const validPairs = seriesRows
+      .map((r) => ({
+        year: r.year.trim(),
+        num: parseLocalizedNumber(r.value),
+      }))
+      .filter((p) => p.year !== '' && p.num !== null) as {
+      year: string;
+      num: number;
+    }[];
 
-    const parsedValues = historyValuesInput
-      .split(',')
-      .map((s) => parseFloat(s.trim().replace(',', '.')))
-      .filter((n) => !Number.isNaN(n))
-      .slice(0, BLUEPRINT_CONSTRAINTS.HISTORICAL_MAX_ITEMS);
+    const sortedPairs = validPairs
+      .sort((a, b) => Number(a.year) - Number(b.year))
+      .slice(-BLUEPRINT_CONSTRAINTS.HISTORICAL_MAX_ITEMS);
+
+    const parsedYears = sortedPairs.map((p) => p.year);
+    const parsedValues = sortedPairs.map((p) => p.num);
 
     if (
       !BLUEPRINT_CONSTRAINTS.ID_PATTERN.test(formData.id) ||
@@ -652,7 +816,14 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
 
     if (parsedYears.length === 0 || parsedYears.length !== parsedValues.length) {
       setValidationError(
-        'Jumlah tahun historis dan nilai historis harus sama (minimal 1 data, maksimal 10 data).'
+        `Tabel deret waktu wajib berisi minimal 1 pasangan Tahun & Nilai yang valid (maksimal ${BLUEPRINT_CONSTRAINTS.HISTORICAL_MAX_ITEMS} baris).`
+      );
+      return;
+    }
+
+    if (parsedYears.some((y) => !/^\d{4}$/.test(y))) {
+      setValidationError(
+        'Setiap baris tahun pada tabel deret waktu harus berupa 4 digit angka (contoh: 2024).'
       );
       return;
     }
@@ -670,16 +841,26 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     }
 
     const matchedRegion = regions.find((r) => r.code === formData.region_code);
+    const cleanedMainValueNum = parseLocalizedNumber(formData.value);
+    const normalizedMainValue =
+      cleanedMainValueNum !== null
+        ? formatCleanNumberString(cleanedMainValueNum)
+        : formData.value.trim();
 
     const sanitizedPayload: StrategicIndicator = {
       ...formData,
       id: formData.id.trim(),
       statistic_id: (formData.statistic_id || formData.id).trim(),
       name: formData.name.trim().slice(0, BLUEPRINT_CONSTRAINTS.NAME_MAX_LENGTH),
-      value: formData.value
-        .trim()
-        .slice(0, BLUEPRINT_CONSTRAINTS.VALUE_MAX_LENGTH),
-      unit: formData.unit.trim().slice(0, BLUEPRINT_CONSTRAINTS.UNIT_MAX_LENGTH),
+      value: normalizedMainValue.slice(0, BLUEPRINT_CONSTRAINTS.VALUE_MAX_LENGTH),
+      unit: (formData.unit.trim() || 'persen').slice(
+        0,
+        BLUEPRINT_CONSTRAINTS.UNIT_MAX_LENGTH
+      ),
+      changes_unit: (formData.changes_unit.trim() || formData.unit.trim() || 'poin').slice(
+        0,
+        BLUEPRINT_CONSTRAINTS.CHANGES_UNIT_MAX_LENGTH
+      ) as ChangesUnit,
       description: formData.description
         .trim()
         .slice(0, BLUEPRINT_CONSTRAINTS.DESCRIPTION_MAX_LENGTH),
@@ -715,7 +896,15 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     try {
       const res = await onSaveIndicator(sanitizedPayload, isCreatingNew);
       if (res && !res.ok) {
-        setIndicatorFeedback({ type: 'error', message: res.message });
+        const isConstraintErr = /direction_semantics|check constraint/i.test(
+          res.message || ''
+        );
+        setIndicatorFeedback({
+          type: 'error',
+          message: isConstraintErr
+            ? `${res.message} — Jika menyimpan arah "Netral", jalankan migrasi SQL supabase/migrations/003_add_neutral_direction_semantics.sql di Supabase SQL Editor terlebih dahulu.`
+            : res.message,
+        });
       } else {
         setIsCreatingNew(false);
         setFormData(sanitizedPayload);
@@ -1643,7 +1832,7 @@ ON CONFLICT (user_id) DO NOTHING;`}
                         }
                         ariaLabel="Pilih Arah Interpretasi Kinerja"
                         className="w-full"
-                        menuWidthClass="w-full min-w-[260px]"
+                        menuWidthClass="w-full min-w-[280px]"
                         options={[
                           {
                             value: 'higher_is_better',
@@ -1653,8 +1842,38 @@ ON CONFLICT (user_id) DO NOTHING;`}
                             value: 'lower_is_better',
                             label: 'Semakin Rendah Semakin Baik (Kemiskinan, TPT, Gini)',
                           },
+                          {
+                            value: 'neutral',
+                            label: 'Netral / Angka Referensi (Garis Kemiskinan, Populasi, Harga)',
+                          },
                         ]}
                       />
+                      {(() => {
+                        const suggested = inferSuggestedDirectionSemantics(formData.name);
+                        if (!suggested || suggested === formData.direction_semantics) {
+                          return null;
+                        }
+                        const labelText =
+                          suggested === 'neutral'
+                            ? 'Netral / Referensi'
+                            : 'Semakin rendah semakin baik';
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFormData((prev) => ({
+                                ...prev,
+                                direction_semantics: suggested,
+                              }))
+                            }
+                            className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border border-sky-200 dark:border-slate-600 hover:bg-sky-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                          >
+                            <span>
+                              Saran otomatis untuk indikator ini: {labelText} (Klik untuk pakai)
+                            </span>
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -1666,14 +1885,14 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       2. Capaian Utama, Satuan, &amp; Tanggal Pembaruan Data
                     </h4>
                     <p className="text-xs text-neutral-500 dark:text-slate-400">
-                      Masukkan angka capaian utama yang ditampilkan pada kartu indikator serta satuan perubahannya.
+                      Capaian utama dan selisih perubahan tersinkronisasi otomatis dari baris terbaru tabel deret waktu, dan Anda dapat memilih satuan standar atau menambahkan satuan kustom.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className={LABEL_CLASS}>
-                        Nilai Capaian Utama (Gunakan titik untuk desimal, misal 6.16)
+                        Nilai Capaian Utama (otomatis dari tahun terbaru)
                       </label>
                       <input
                         type="text"
@@ -1690,16 +1909,44 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       <label className={LABEL_CLASS}>
                         Satuan Utama Indikator
                       </label>
-                      <input
-                        type="text"
-                        value={formData.unit}
-                        onChange={(e) =>
-                          setFormData({ ...formData, unit: e.target.value })
+                      <CustomDropdown
+                        value={
+                          isCustomPrimaryUnit
+                            ? '__custom__'
+                            : STANDARD_PRIMARY_UNITS.some((u) => u.value === formData.unit)
+                            ? formData.unit
+                            : '__custom__'
                         }
-                        placeholder="persen / poin / tahun / ribu jiwa / triliun Rupiah"
-                        className={INPUT_CLASS}
-                        required
+                        onChange={(val) => {
+                          if (val === '__custom__') {
+                            setIsCustomPrimaryUnit(true);
+                          } else {
+                            setIsCustomPrimaryUnit(false);
+                            setFormData({ ...formData, unit: val });
+                          }
+                        }}
+                        ariaLabel="Pilih Satuan Utama Indikator"
+                        className="w-full"
+                        menuWidthClass="w-full min-w-[220px]"
+                        options={[
+                          ...STANDARD_PRIMARY_UNITS,
+                          { value: '__custom__', label: 'Satuan Kustom...' },
+                        ]}
                       />
+                      {(isCustomPrimaryUnit ||
+                        !STANDARD_PRIMARY_UNITS.some((u) => u.value === formData.unit)) && (
+                        <input
+                          type="text"
+                          value={formData.unit}
+                          maxLength={BLUEPRINT_CONSTRAINTS.UNIT_MAX_LENGTH}
+                          onChange={(e) =>
+                            setFormData({ ...formData, unit: e.target.value })
+                          }
+                          placeholder="Tulis satuan kustom, mis. kg/kapita atau kWh/bulan"
+                          className={`${INPUT_CLASS} mt-2`}
+                          required
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -1709,33 +1956,53 @@ ON CONFLICT (user_id) DO NOTHING;`}
                         Satuan Perubahan (Delta)
                       </label>
                       <CustomDropdown
-                        value={formData.changes_unit}
-                        onChange={(val) =>
-                          setFormData({
-                            ...formData,
-                            changes_unit: val as ChangesUnit,
-                          })
+                        value={
+                          isCustomChangesUnit
+                            ? '__custom__'
+                            : STANDARD_CHANGES_UNITS.some((u) => u.value === formData.changes_unit)
+                            ? formData.changes_unit
+                            : '__custom__'
                         }
+                        onChange={(val) => {
+                          if (val === '__custom__') {
+                            setIsCustomChangesUnit(true);
+                          } else {
+                            setIsCustomChangesUnit(false);
+                            setFormData({
+                              ...formData,
+                              changes_unit: val as ChangesUnit,
+                            });
+                          }
+                        }}
                         ariaLabel="Pilih Satuan Perubahan"
                         className="w-full"
                         menuWidthClass="w-full min-w-[220px]"
                         options={[
-                          { value: 'persen poin', label: 'persen poin' },
-                          { value: 'poin', label: 'poin' },
-                          { value: 'persen', label: 'persen (%)' },
-                          { value: 'tahun', label: 'tahun' },
-                          { value: 'jiwa', label: 'jiwa' },
-                          { value: 'ribu jiwa', label: 'ribu jiwa' },
-                          { value: 'ribu ton', label: 'ribu ton' },
-                          { value: 'juta Rupiah', label: 'juta Rupiah' },
-                          { value: 'triliun Rupiah', label: 'triliun Rupiah' },
+                          ...STANDARD_CHANGES_UNITS,
+                          { value: '__custom__', label: 'Satuan Kustom...' },
                         ]}
                       />
+                      {(isCustomChangesUnit ||
+                        !STANDARD_CHANGES_UNITS.some((u) => u.value === formData.changes_unit)) && (
+                        <input
+                          type="text"
+                          value={formData.changes_unit}
+                          maxLength={BLUEPRINT_CONSTRAINTS.CHANGES_UNIT_MAX_LENGTH}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              changes_unit: e.target.value as ChangesUnit,
+                            })
+                          }
+                          placeholder="Tulis satuan perubahan kustom, mis. kg/kapita"
+                          className={`${INPUT_CLASS} mt-2`}
+                        />
+                      )}
                     </div>
 
                     <div>
                       <label className={LABEL_CLASS}>
-                        Tanggal Pembaruan Data (Tampil:{" "}
+                        Tanggal Pembaruan Data (Tampil:{' '}
                         <span className="text-[#0284C7]">
                           {formatIndonesianDate(formData.release_date)}
                         </span>
@@ -1755,17 +2022,48 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       />
                     </div>
                   </div>
+
+                  {/* Soft non-blocking plausibility warnings for unit-value pairing */}
+                  {(() => {
+                    const rowNums = seriesRows
+                      .map((r) => parseLocalizedNumber(r.value))
+                      .filter((n): n is number => n !== null);
+                    const mainNum = parseLocalizedNumber(formData.value);
+                    const checkVals =
+                      rowNums.length > 0 ? rowNums : mainNum !== null ? [mainNum] : [];
+                    const warnings = checkUnitValuePlausibility(
+                      formData.unit,
+                      checkVals,
+                      formData.name
+                    );
+                    if (warnings.length === 0) return null;
+                    return (
+                      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 space-y-1.5">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>Peringatan Cek Kewajaran Satuan &amp; Nilai (Tetap Bisa Disimpan)</span>
+                        </div>
+                        <ul className="list-disc pl-5 space-y-0.5 text-xs text-amber-800 dark:text-amber-200/90">
+                          {warnings.map((w, idx) => (
+                            <li key={idx}>{w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
                 </div>
 
-                {/* Section 3: Periode & Deret Waktu Historis */}
+                {/* Section 3: Periode & Tabel Deret Waktu Historis + Tempel Excel */}
                 <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
-                  <div className="border-b border-neutral-100 dark:border-slate-800 pb-3">
-                    <h4 className="text-sm font-extrabold text-[#141414] dark:text-white">
-                      3. Periode &amp; Deret Waktu Historis (Grafik Tren)
-                    </h4>
-                    <p className="text-xs text-neutral-500 dark:text-slate-400">
-                      Deret tahun dan nilai historis digunakan untuk menggambar grafik tren dan menghitung selisih perubahan otomatis.
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 dark:border-slate-800 pb-3">
+                    <div>
+                      <h4 className="text-sm font-extrabold text-[#141414] dark:text-white">
+                        3. Periode &amp; Tabel Deret Waktu Historis (Grafik Tren)
+                      </h4>
+                      <p className="text-xs text-neutral-500 dark:text-slate-400">
+                        Isi pasangan Tahun &amp; Nilai langsung di tabel, atau tempel dua kolom langsung dari Excel / Google Sheets (format koma Indonesia maupun titik otomatis dikenali).
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1820,32 +2118,205 @@ ON CONFLICT (user_id) DO NOTHING;`}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className={LABEL_CLASS}>
-                        Deret Tahun Historis (Pisahkan dengan koma)
-                      </label>
-                      <input
-                        type="text"
-                        value={historyYearsInput}
-                        onChange={(e) => setHistoryYearsInput(e.target.value)}
-                        placeholder="2020, 2021, 2022, 2023, 2024, 2025"
-                        className={`${INPUT_CLASS} font-mono-tabular`}
-                      />
+                  {/* Table Toolbar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddSeriesRow}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-[#0284C7] hover:bg-sky-700 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tambah Tahun</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowExcelPaste((prev) => !prev);
+                          setExcelPasteFeedback(null);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                          showExcelPaste
+                            ? 'bg-slate-800 text-white border-slate-800 dark:bg-sky-600 dark:border-sky-600'
+                            : 'bg-neutral-50 dark:bg-slate-800 text-neutral-700 dark:text-slate-200 border-neutral-300 dark:border-slate-700 hover:bg-neutral-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5" />
+                        <span>Tempel dari Excel</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSortSeriesRows}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-neutral-300 dark:border-slate-700 hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                      >
+                        <ArrowUpDown className="w-3.5 h-3.5" />
+                        <span>Urutkan Tahun</span>
+                      </button>
                     </div>
+                    <span className="text-[11px] font-mono-tabular font-semibold text-neutral-500 dark:text-slate-400">
+                      {seriesRows.length}/{BLUEPRINT_CONSTRAINTS.HISTORICAL_MAX_ITEMS} baris
+                    </span>
+                  </div>
 
-                    <div>
-                      <label className={LABEL_CLASS}>
-                        Deret Nilai Historis (Pisahkan dengan koma)
+                  {/* Collapsible Excel Paste Box */}
+                  {showExcelPaste && (
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-neutral-200 dark:border-slate-700 space-y-2.5">
+                      <label className="block text-xs font-extrabold text-neutral-800 dark:text-slate-200">
+                        Tempel 2 Kolom dari Excel / Sheets (Tahun &amp; Nilai)
                       </label>
-                      <input
-                        type="text"
-                        value={historyValuesInput}
-                        onChange={(e) => setHistoryValuesInput(e.target.value)}
-                        placeholder="7.52, 7.38, 6.98, 6.84, 6.66, 6.16"
-                        className={`${INPUT_CLASS} font-mono-tabular`}
+                      <textarea
+                        rows={4}
+                        value={excelPasteText}
+                        onChange={(e) => setExcelPasteText(e.target.value)}
+                        placeholder={`Contoh:\n2021\t512.400\n2022\t538.900\n2023\t564.120\n2024\t589.450`}
+                        className={`${INPUT_CLASS} font-mono-tabular text-xs leading-relaxed`}
                       />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleImportExcelText(excelPasteText)}
+                          className="px-3.5 py-2 rounded-lg text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors cursor-pointer"
+                        >
+                          Impor ke Tabel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowExcelPaste(false);
+                            setExcelPasteText('');
+                            setExcelPasteFeedback(null);
+                          }}
+                          className="px-3 py-2 rounded-lg text-xs font-bold text-neutral-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-neutral-300 dark:border-slate-700 cursor-pointer"
+                        >
+                          Tutup
+                        </button>
+                      </div>
                     </div>
+                  )}
+
+                  {excelPasteFeedback && (
+                    <div
+                      className={`p-2.5 rounded-lg text-xs font-bold border ${
+                        excelPasteFeedback.type === 'ok'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                          : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                      }`}
+                    >
+                      {excelPasteFeedback.message}
+                    </div>
+                  )}
+
+                  {/* Interactive Time-Series Table */}
+                  <div
+                    className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-slate-700"
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text') || '';
+                      if (pasted.includes('\n') || pasted.includes('\t')) {
+                        e.preventDefault();
+                        handleImportExcelText(pasted);
+                      }
+                    }}
+                  >
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[#F8FAFC] dark:bg-slate-800/80 border-b border-neutral-200 dark:border-slate-700 text-neutral-600 dark:text-slate-300">
+                          <th className="px-3 py-2.5 text-left font-extrabold w-28">
+                            Tahun
+                          </th>
+                          <th className="px-3 py-2.5 text-left font-extrabold">
+                            Nilai ({formData.unit || 'satuan'})
+                          </th>
+                          <th className="px-3 py-2.5 text-right font-extrabold w-36">
+                            Selisih YoY
+                          </th>
+                          <th className="px-3 py-2.5 text-center font-extrabold w-16">
+                            Aksi
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200/80 dark:divide-slate-800">
+                        {seriesRows.map((row, idx) => {
+                          const currNum = parseLocalizedNumber(row.value);
+                          const prevNum =
+                            idx > 0 ? parseLocalizedNumber(seriesRows[idx - 1].value) : null;
+                          const delta =
+                            currNum !== null && prevNum !== null
+                              ? currNum - prevNum
+                              : null;
+                          return (
+                            <tr
+                              key={idx}
+                              className="bg-white dark:bg-slate-900/60 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40"
+                            >
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  maxLength={4}
+                                  value={row.year}
+                                  placeholder="2025"
+                                  onChange={(e) => {
+                                    const val = e.target.value.replace(/[^\d]/g, '');
+                                    const next = seriesRows.map((r, i) =>
+                                      i === idx ? { ...r, year: val } : r
+                                    );
+                                    syncSeriesRowsToForm(next);
+                                  }}
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 font-mono-tabular font-bold text-[#141414] dark:text-slate-100 focus:outline-none focus:border-[#0284C7]"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={row.value}
+                                  placeholder="Contoh: 589.450 atau 6,16"
+                                  onChange={(e) => {
+                                    const next = seriesRows.map((r, i) =>
+                                      i === idx ? { ...r, value: e.target.value } : r
+                                    );
+                                    syncSeriesRowsToForm(next);
+                                  }}
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-neutral-300 dark:border-slate-700 font-mono-tabular font-bold text-[#141414] dark:text-slate-100 focus:outline-none focus:border-[#0284C7]"
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono-tabular font-bold text-neutral-600 dark:text-slate-300 whitespace-nowrap">
+                                {delta !== null ? (
+                                  <span
+                                    className={
+                                      formData.direction_semantics === 'neutral'
+                                        ? 'text-slate-700 dark:text-sky-300'
+                                        : ''
+                                    }
+                                  >
+                                    {delta > 0 ? '+' : ''}
+                                    {delta.toLocaleString('id-ID', {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                ) : (
+                                  <span className="text-neutral-400 dark:text-slate-600">
+                                    —
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <button
+                                  type="button"
+                                  disabled={seriesRows.length <= 1}
+                                  onClick={() => {
+                                    const next = seriesRows.filter((_, i) => i !== idx);
+                                    syncSeriesRowsToForm(next);
+                                  }}
+                                  aria-label={`Hapus baris tahun ${row.year}`}
+                                  className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-30 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
@@ -1853,10 +2324,10 @@ ON CONFLICT (user_id) DO NOTHING;`}
                 <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
                   <div className="border-b border-neutral-100 dark:border-slate-800 pb-3">
                     <h4 className="text-sm font-extrabold text-[#141414] dark:text-white">
-                      4. Sumber Rujukan Resmi &amp; Definisi Indikator
+                      4. Sumber Rujukan Resmi, Definisi &amp; Narasi Indikator
                     </h4>
                     <p className="text-xs text-neutral-500 dark:text-slate-400">
-                      Wajib mencantumkan publikasi atau Berita Resmi Statistik (BRS) yang menjadi rujukan angka ini.
+                      Definisi SIRUSA dan narasi kunci dapat terisi otomatis melalui tombol Tarik Data + SIRUSA di atas dan tetap bebas disunting.
                     </p>
                   </div>
 
@@ -1896,10 +2367,10 @@ ON CONFLICT (user_id) DO NOTHING;`}
 
                   <div>
                     <label className={LABEL_CLASS}>
-                      Definisi & Metodologi Indikator
+                      Definisi &amp; Metodologi Indikator (SIRUSA BPS)
                     </label>
                     <textarea
-                      rows={4}
+                      rows={3}
                       value={formData.description}
                       onChange={(e) =>
                         setFormData({
@@ -1910,6 +2381,43 @@ ON CONFLICT (user_id) DO NOTHING;`}
                       placeholder="Jelaskan konsep, definisi operasional, dan metode penghitungan indikator..."
                       className={`${INPUT_CLASS} leading-relaxed`}
                     />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className={LABEL_CLASS}>
+                        Anggapan Umum / Mitos (Opsional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={formData.factfulness_myth}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            factfulness_myth: e.target.value,
+                          })
+                        }
+                        placeholder="Anggapan keliru yang sering beredar di masyarakat..."
+                        className={`${INPUT_CLASS} leading-relaxed`}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>
+                        Fakta Statistik / Realitas BPS (Opsional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={formData.factfulness_reality}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            factfulness_reality: e.target.value,
+                          })
+                        }
+                        placeholder="Penjelasan faktual sesuai metodologi BPS..."
+                        className={`${INPUT_CLASS} leading-relaxed`}
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-neutral-100 dark:border-slate-800">

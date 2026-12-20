@@ -6,6 +6,7 @@ import {
   AiChartAnalysisResult,
   BrandSettingConfig,
   DataJournalismArticle,
+  DirectionSemantics,
   RegionInfo,
   StrategicIndicator,
 } from '../types';
@@ -138,9 +139,9 @@ function getExportPalette(isDark: boolean): ExportPalette {
     unfavBorder: '#FDA4AF',
     unfavText: '#BE123C',
     unfavDot: '#E11D48',
-    neutralBadgeBg: '#F1F5F9',
-    neutralBadgeBorder: '#CBD5E1',
-    neutralBadgeText: '#475569',
+    neutralBadgeBg: '#F0F9FF',
+    neutralBadgeBorder: '#BAE6FD',
+    neutralBadgeText: '#0369A1',
     pillBg: '#FFFFFF',
     pillBorder: '#CBD5E1',
     pillText: '#334155',
@@ -1792,12 +1793,14 @@ export function downloadCueCardSheetPng(
         ? ind.changes_in_percent
         : ind.changes_in_point;
     const changeNum = parseFloat(primaryDeltaString);
-    const { isUp, isDown, isFavorable, isUnfavorable } =
+    const { isUp, isDown, isFavorable, isUnfavorable, isNeutral } =
       evaluateChangeConnotation(changeNum, ind.direction_semantics);
     const arrow = isUp ? '▲' : isDown ? '▼' : '•';
     const primaryDelta = `${changeNum > 0 ? '+' : ''}${primaryDeltaString.replace('.', ',')} ${ind.changes_unit}`;
 
-    ctx.fillStyle = isFavorable
+    ctx.fillStyle = isNeutral
+      ? pal.neutralBadgeText
+      : isFavorable
       ? pal.favText
       : isUnfavorable
       ? pal.unfavText
@@ -1913,7 +1916,7 @@ export function downloadRegionalBenchmarkCardPng(params: {
   title: string;
   unit: string;
   decimals: number;
-  directionSemantics: 'higher_is_better' | 'lower_is_better';
+  directionSemantics: DirectionSemantics;
   sourceNote?: string;
   yearMode: '1Y' | 'MULTI';
   chartType?: BenchmarkPngChartType;
@@ -2059,6 +2062,8 @@ export function downloadRegionalBenchmarkCardPng(params: {
     `Satuan: ${unit} · ${
       directionSemantics === 'lower_is_better'
         ? 'Semakin rendah semakin baik'
+        : directionSemantics === 'neutral'
+        ? 'Netral / angka referensi kontekstual'
         : 'Semakin tinggi semakin baik'
     } · ${regionCount} wilayah dibandingkan`,
     padX,
@@ -3071,7 +3076,7 @@ export function downloadMultiRegionCanvasPng(params: {
   indicatorShortLabel1?: string;
   unit: string;
   decimals: number;
-  directionSemantics: 'higher_is_better' | 'lower_is_better';
+  directionSemantics: DirectionSemantics;
   lineStyle1?: TrajectoryLineStyle;
   showCovidBoundary?: boolean;
   secondaryMetric?: {
@@ -3079,7 +3084,7 @@ export function downloadMultiRegionCanvasPng(params: {
     shortLabel?: string;
     unit: string;
     decimals: number;
-    directionSemantics: 'higher_is_better' | 'lower_is_better';
+    directionSemantics: DirectionSemantics;
     lineStyle: TrajectoryLineStyle;
     series: MultiRegionCanvasExportSeries[];
   } | null;
@@ -3309,6 +3314,8 @@ export function downloadMultiRegionCanvasPng(params: {
   const directionText =
     directionSemantics === 'lower_is_better'
       ? 'Semakin rendah semakin baik'
+      : directionSemantics === 'neutral'
+      ? 'Netral / angka referensi kontekstual'
       : 'Semakin tinggi semakin baik';
   ctx.fillText(
     isDual
@@ -3931,7 +3938,9 @@ export function downloadMultiRegionCanvasPng(params: {
           row.delta,
           directionSemantics
         );
-        ctx.fillStyle = connotation.isFavorable
+        ctx.fillStyle = connotation.isNeutral
+          ? pal.neutralBadgeText
+          : connotation.isFavorable
           ? pal.favText
           : connotation.isUnfavorable
           ? pal.unfavText
@@ -3968,7 +3977,9 @@ export function downloadMultiRegionCanvasPng(params: {
               row.secDelta,
               secondaryMetric.directionSemantics
             );
-            ctx.fillStyle = connotation2.isFavorable
+            ctx.fillStyle = connotation2.isNeutral
+              ? pal.neutralBadgeText
+              : connotation2.isFavorable
               ? pal.favText
               : connotation2.isUnfavorable
               ? pal.unfavText

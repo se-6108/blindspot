@@ -27,8 +27,12 @@ Deno.serve(async (req: Request) => {
     const title = clampString(body?.title, 220);
     const subtitle = clampString(body?.subtitle, 220);
     const unit = clampString(body?.unit, 80);
-    const directionSemantics =
-      body?.directionSemantics === 'lower_is_better' ? 'lower_is_better' : 'higher_is_better';
+    const directionSemantics: 'higher_is_better' | 'lower_is_better' | 'neutral' =
+      body?.directionSemantics === 'lower_is_better'
+        ? 'lower_is_better'
+        : body?.directionSemantics === 'neutral'
+        ? 'neutral'
+        : 'higher_is_better';
     const seriesSummary = clampString(body?.seriesSummary, 1800);
     const selectedYear = clampString(body?.selectedYear, 32);
     const correlationValue =
@@ -85,6 +89,8 @@ ATURAN KETAT YANG WAJIB DIPATUHI:
 - Arah Interpretasi Kinerja: ${
       directionSemantics === 'lower_is_better'
         ? 'Semakin RENDAH angka ini semakin BAIK (contoh: kemiskinan, pengangguran, ketimpangan, inflasi)'
+        : directionSemantics === 'neutral'
+        ? 'NETRAL / angka referensi kontekstual (kenaikan atau penurunan tidak otomatis berarti baik atau buruk, contoh: Garis Kemiskinan, Jumlah Penduduk, Kepadatan Penduduk, Upah Minimum, Rasio Jenis Kelamin)'
         : 'Semakin TINGGI angka ini semakin BAIK (contoh: pertumbuhan ekonomi, IPM, UHH, HLS, PDRB, daya beli)'
     }
 - Tahun Sorotan: ${selectedYear || 'Terbaru'}

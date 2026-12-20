@@ -360,6 +360,146 @@ Kembalikan HANYA JSON valid:
   }
 }
 
+function isAllowedSirusaHost(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'sirusa.web.bps.go.id' || host === 'sirusa.bps.go.id';
+  } catch {
+    return false;
+  }
+}
+
+function extractCleanHtmlText(html: string): string {
+  const withoutNoise = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+    .replace(/<header[\s\S]*?<\/header>/gi, ' ');
+  return stripHtmlTags(withoutNoise).replace(/\s+/g, ' ').trim();
+}
+
+function inferDirectionSemanticsFallback(
+  indicatorName: string
+): 'higher_is_better' | 'lower_is_better' | 'neutral' {
+  const name = indicatorName.toLowerCase();
+  if (
+    /garis kemiskinan|jumlah penduduk|kepadatan penduduk|rasio jenis kelamin|sex ratio|upah minimum|umk|ump|luas wilayah|jumlah rumah tangga|jumlah desa|jumlah kecamatan|rata-rata pengeluaran|biaya hidup|jumlah angkatan kerja|penduduk usia kerja|harga eceran/i.test(
+      name
+    )
+  ) {
+    return 'neutral';
+  }
+  if (
+    /miskin|kemiskinan|pengangguran|tpt|gini|ketimpangan|stunting|kematian|akb|aki|buta huruf|putus sekolah|inflasi|kriminalitas|bencana|p0|p1|p2|kedalaman|keparahan|morbiditas|keluhan kesehatan/i.test(
+      name
+    )
+  ) {
+    return 'lower_is_better';
+  }
+  return 'higher_is_better';
+}
+
+async function fetchSirusaMetadataEvidence(
+  indicatorName: string,
+  customQuery = ''
+): Promise<{
+  url: string;
+  title: string;
+  snippet: string;
+  definition: string;
+} | null> {
+  const cleanInd = indicatorName.replace(/[^\w\s()\-.,%]/g, ' ').trim();
+  const coreInd = cleanInd.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim() || cleanInd;
+  const term = customQuery.replace(/[^\w\s()\-.,]/g, ' ').trim() || coreInd;
+  if (term.length < 2) return null;
+
+  const groqKey = Deno.env.get('GROQ_API_KEY')?.trim();
+  let topUrl = '';
+  let topTitle = '';
+  let topSnippet = '';
+
+  if (groqKey && groqKey !== 'MY_GROQ_API_KEY') {
+    try {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages: [
+            {
+              role: 'user',
+              content: `Cari halaman Metadata Indikator resmi di sirusa.web.bps.go.id atau sirusa.bps.go.id untuk indikator "${term}". Kembalikan HANYA JSON valid: {"url":"https://sirusa...","title":"...","definition":"definisi resmi singkat"}`,
+            },
+          ],
+          tools: [{ type: 'browser_search' }],
+          reasoning_effort: 'low',
+          max_completion_tokens: 1800,
+          temperature: 0.1,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (resp.ok) {
+        const data: any = await resp.json();
+        const content = typeof data?.choices?.[0]?.message?.content === 'string'
+          ? data.choices[0].message.content
+          : '';
+        const parsed = content ? extractJsonFromText(content) : null;
+        if (parsed?.url && isAllowedSirusaHost(String(parsed.url))) {
+          topUrl = String(parsed.url);
+          topTitle = clampString(parsed.title || `Metadata SIRUSA BPS — ${indicatorName}`, 220);
+          topSnippet = clampString(parsed.definition || '', 700);
+        }
+      }
+    } catch {
+      // Ignore search failure
+    }
+  }
+
+  if (!topUrl) return null;
+
+  let fetchedDefinition = '';
+  try {
+    const resp = await fetch(topUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5500),
+    });
+    if (resp.ok && isAllowedSirusaHost(resp.url || topUrl)) {
+      const html = (await resp.text()).slice(0, 260000);
+      const text = extractCleanHtmlText(html);
+      if (text.length > 40) {
+        const matchIdx = text.search(/Definisi\s*[:\-]|Konsep\s*[:\-]|Deskripsi\s*[:\-]|Interpretasi\s*[:\-]/i);
+        const sliceStart = matchIdx >= 0 ? matchIdx : 0;
+        fetchedDefinition = clampString(text.slice(sliceStart, sliceStart + 900), 900);
+      }
+    }
+  } catch {
+    // Fallback to snippet
+  }
+
+  const bestSnippet = clampString(fetchedDefinition || topSnippet, 900);
+  if (!bestSnippet) return null;
+
+  return {
+    url: topUrl,
+    title: topTitle || `Metadata SIRUSA BPS — ${indicatorName}`,
+    snippet: bestSnippet,
+    definition: clampString(fetchedDefinition || topSnippet, 550),
+  };
+}
+
 async function fetchLiveBpsEvidence(
   indicatorName: string,
   regionFocus: string,
@@ -785,18 +925,31 @@ async function handleScrapeNewIndicator(body: any, corsHeaders: Record<string, s
     );
   }
 
-  const [bpsApiResult, webEvidence] = await Promise.all([
+  const [bpsApiResult, sirusaMeta, webEvidence] = await Promise.all([
     queryOfficialBpsWebApi({
       indicatorName,
       customKeyword: customQuery,
       targetYear,
       regions: [{ code: regionCode, name: regionName }],
     }),
+    fetchSirusaMetadataEvidence(indicatorName, customQuery),
     fetchLiveBpsEvidence(indicatorName, regionName, targetYear, customQuery),
   ]);
 
   const directBps = bpsApiResult.directMatches.get(regionCode) || null;
   const portalFallback = getBpsPortalInfo(regionCode);
+
+  const sirusaEvidenceItems: Omit<RetrievedEvidence, 'index'>[] = sirusaMeta
+    ? [
+        {
+          title: sirusaMeta.title,
+          url: sirusaMeta.url,
+          snippet: `Metadata Resmi SIRUSA BPS: ${sirusaMeta.snippet}`,
+          domainTrust: 'official_bps' as DomainTrust,
+          host: 'sirusa.web.bps.go.id',
+        },
+      ]
+    : [];
 
   const evidenceList: RetrievedEvidence[] = [
     ...bpsApiResult.evidenceChunks.map((ch) => ({
@@ -806,9 +959,10 @@ async function handleScrapeNewIndicator(body: any, corsHeaders: Record<string, s
       domainTrust: 'official_bps' as DomainTrust,
       host: ch.host,
     })),
+    ...sirusaEvidenceItems,
     ...webEvidence.map(({ index: _idx, ...rest }) => rest),
   ]
-    .slice(0, 16)
+    .slice(0, 18)
     .map((it, idx) => ({ index: idx + 1, ...it }));
 
   const groundingSources: GroundingSourceLink[] =
@@ -822,21 +976,28 @@ async function handleScrapeNewIndicator(body: any, corsHeaders: Record<string, s
     'Statistik Lingkungan Hidup & Multi-Domain',
   ];
   const ALLOWED_CHANGES_UNITS = [
-    'persen', 'poin', 'persen poin', 'tahun', 'jiwa', 'ribu jiwa', 'ribu ton', 'juta Rupiah', 'triliun Rupiah',
+    'persen', 'poin', 'persen poin', 'tahun', 'jiwa', 'ribu jiwa', 'ribu ton', 'juta Rupiah', 'triliun Rupiah', 'Rp/kapita/bulan', 'Rupiah',
   ];
   const ALLOWED_PERIODS = ['Tahunan', 'Semesteran', 'Triwulanan', 'Bulanan'];
 
   let parsed: any = null;
+  const sirusaBlock = sirusaMeta
+    ? `\nREFERENSI METADATA SIRUSA BPS (${sirusaMeta.url}):\n${sirusaMeta.snippet}\n`
+    : '';
   const evidenceBlock =
     evidenceList.length > 0
       ? evidenceList.map((e) => `[SRC-${e.index}] (${e.domainTrust} | ${e.host})\nJudul: ${e.title}\nTeks: ${e.snippet}`).join('\n\n')
       : '(Tidak ditemukan cuplikan langsung dari pencarian web BPS.)';
 
-  const prompt = `Anda membantu Redaksi BLINDSPOT menambahkan INDIKATOR STATISTIK BARU dan mengambil nilainya HANYA dari TEKS BUKTI BPS di bawah.
+  const prompt = `Anda membantu Redaksi BLINDSPOT menambahkan INDIKATOR STATISTIK BARU dan mengambil nilainya HANYA dari TEKS BUKTI BPS & METADATA SIRUSA di bawah.
 - Nama Indikator: ${indicatorName}
 - Wilayah: ${regionName} (kode ${regionCode})
 - Target Tahun: ${targetYear}
 ${customQuery ? `- Kata kunci tambahan: ${customQuery}` : ''}
+${sirusaBlock}
+Aturan direction_semantics: gunakan "neutral" untuk indikator referensi yang tidak memiliki arah baik/buruk absolut (seperti Garis Kemiskinan, Jumlah Penduduk, Kepadatan Penduduk, Upah Minimum, Rasio Jenis Kelamin, Luas Wilayah).
+Satuan utama ("unit") dan satuan perubahan ("changes_unit") boleh satuan kustom sesuai publikasi BPS (maks 40 karakter).
+Gunakan REFERENSI METADATA SIRUSA BPS (jika tersedia) untuk menulis "description" yang akurat dan susun "hook_headline", "factfulness_myth", serta "factfulness_reality" yang tajam.
 
 TEKS BUKTI LIVE:
 ${evidenceBlock}
@@ -850,7 +1011,7 @@ Kembalikan HANYA objek JSON valid:
   "periods": "Tahunan",
   "release_date": "${targetYear}-12-01",
   "category": "Statistik Ekonomi",
-  "direction_semantics": "higher_is_better",
+  "direction_semantics": "higher_is_better | lower_is_better | neutral",
   "changes_unit": "persen poin",
   "historical_years": ["2024", "2025"],
   "historical_values": [67.8, 68.5],
@@ -964,7 +1125,7 @@ Kembalikan HANYA objek JSON valid:
         region_name: regionName,
         target_year: targetYear,
         scraped_value: verifiedValueStr,
-        unit: (useDirectBps && directBps?.unit) || clampString(parsed?.unit, 45) || 'persen',
+        unit: (useDirectBps && directBps?.unit) || clampString(parsed?.unit, 50) || 'persen',
         matched_year: matchedYear || (isUnavailable ? latestAvailableYear : targetYear),
         period: (useDirectBps && directBps?.period) || clampString(parsed?.period, 55) || 'Januari-Desember',
         periods: ALLOWED_PERIODS.includes(parsed?.periods) ? parsed.periods : 'Tahunan',
@@ -972,14 +1133,24 @@ Kembalikan HANYA objek JSON valid:
           clampString(parsed?.release_date, 20) ||
           `${isUnavailable && latestAvailableYear ? latestAvailableYear : targetYear}-12-01`,
         category: ALLOWED_CATEGORIES.includes(parsed?.category) ? parsed.category : 'Statistik Ekonomi',
-        direction_semantics: parsed?.direction_semantics === 'lower_is_better' ? 'lower_is_better' : 'higher_is_better',
-        changes_unit: ALLOWED_CHANGES_UNITS.includes(parsed?.changes_unit) ? parsed.changes_unit : 'persen poin',
+        direction_semantics:
+          parsed?.direction_semantics === 'neutral'
+            ? 'neutral'
+            : parsed?.direction_semantics === 'lower_is_better'
+            ? 'lower_is_better'
+            : parsed?.direction_semantics === 'higher_is_better'
+            ? 'higher_is_better'
+            : inferDirectionSemanticsFallback(indicatorName),
+        changes_unit:
+          ALLOWED_CHANGES_UNITS.includes(clampString(parsed?.changes_unit, 40))
+            ? clampString(parsed?.changes_unit, 40)
+            : clampString(parsed?.changes_unit, 40) || 'persen poin',
         changes_in_point: calcPoint,
         changes_in_percent: calcPercent,
         historical_years: histYears,
         historical_values: histValues,
         description: sanitizeEditorialCopy(
-          parsed?.description || directBps?.definition,
+          parsed?.description || sirusaMeta?.definition || directBps?.definition,
           `Indikator ${indicatorName} untuk ${regionName} berdasarkan publikasi resmi BPS.`
         ).slice(0, 600),
         hook_headline: sanitizeEditorialCopy(
@@ -992,12 +1163,17 @@ Kembalikan HANYA objek JSON valid:
           ? directBps!.source_reference.slice(0, 260)
           : matchedSource
           ? `${matchedSource.title} (${matchedSource.host})`.slice(0, 260)
+          : sirusaMeta
+          ? `${sirusaMeta.title} (sirusa.web.bps.go.id)`.slice(0, 260)
           : `Publikasi Resmi BPS ${regionName}`,
-        source_url: useDirectBps ? directBps!.source_url : matchedSource?.url || portalFallback.portalUrl,
+        source_url: useDirectBps
+          ? directBps!.source_url
+          : matchedSource?.url || sirusaMeta?.url || portalFallback.portalUrl,
+        sirusa_url: sirusaMeta?.url || undefined,
         evidence_snippet:
           evidenceSnippet ||
           (isUnavailable ? `Publikasi resmi BPS tahun ${targetYear} untuk "${indicatorName}" di ${regionName} belum ditemukan.` : ''),
-        domain_trust: useDirectBps ? 'official_bps' : matchedSource?.domainTrust || 'none',
+        domain_trust: useDirectBps ? 'official_bps' : matchedSource?.domainTrust || (sirusaMeta ? 'official_bps' : 'none'),
         availability_status: audit.availability_status,
         confidence_score: audit.confidence_score,
         confidence_level: audit.confidence_level,

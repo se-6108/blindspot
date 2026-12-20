@@ -180,7 +180,7 @@ export const PresentationModeModal: React.FC<PresentationModeModalProps> = ({
     ? activeInd.changes_in_point
     : activeInd.changes_in_percent;
   const deltaNum = parseFloat(primaryDeltaRaw);
-  const { isUp, isDown, isFavorable, isUnfavorable } =
+  const { isUp, isDown, isFavorable, isUnfavorable, isNeutral } =
     evaluateChangeConnotation(deltaNum, activeInd.direction_semantics);
 
   const formattedDelta =
@@ -607,33 +607,37 @@ export const PresentationModeModal: React.FC<PresentationModeModalProps> = ({
               <div>
                 <span
                   className={`inline-flex items-center gap-2 text-sm font-extrabold font-mono-tabular px-3.5 py-2 rounded-xl border ${
-                    isFavorable
+                    isNeutral
+                      ? 'text-slate-700 bg-sky-50 border-sky-200'
+                      : isFavorable
                       ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
                       : isUnfavorable
                       ? 'text-rose-800 bg-rose-50 border-rose-300'
                       : 'text-neutral-700 bg-neutral-100 border-neutral-300'
                   }`}
                 >
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span
-                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                        isFavorable
-                          ? 'bg-emerald-500'
-                          : isUnfavorable
-                          ? 'bg-rose-500'
-                          : 'bg-neutral-400'
-                      }`}
-                    />
-                    <span
-                      className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                        isFavorable
-                          ? 'bg-emerald-600'
-                          : isUnfavorable
-                          ? 'bg-rose-600'
-                          : 'bg-neutral-500'
-                      }`}
-                    />
-                  </span>
+                  {!isNeutral && (
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          isFavorable
+                            ? 'bg-emerald-500'
+                            : isUnfavorable
+                            ? 'bg-rose-500'
+                            : 'bg-neutral-400'
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                          isFavorable
+                            ? 'bg-emerald-600'
+                            : isUnfavorable
+                            ? 'bg-rose-600'
+                            : 'bg-neutral-500'
+                        }`}
+                      />
+                    </span>
+                  )}
                   {isUp ? (
                     <ArrowUpRight className="w-4 h-4 stroke-[2.75]" />
                   ) : isDown ? (

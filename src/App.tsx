@@ -1235,9 +1235,11 @@ function BlindspotDashboard() {
           }
         });
 
-        const dirSem: 'higher_is_better' | 'lower_is_better' =
+        const dirSem: 'higher_is_better' | 'lower_is_better' | 'neutral' =
           baseTemplateInd.direction_semantics === 'lower_is_better'
             ? 'lower_is_better'
+            : baseTemplateInd.direction_semantics === 'neutral'
+            ? 'neutral'
             : 'higher_is_better';
 
         next.push({

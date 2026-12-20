@@ -5,6 +5,8 @@ export interface DropdownOption {
   value: string;
   label: string;
   sublabel?: string;
+  badge?: string;
+  badgeClassName?: string;
 }
 
 interface CustomDropdownProps {
@@ -72,7 +74,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
             : 'border-neutral-200/90 dark:border-slate-700 hover:border-neutral-300 dark:hover:border-slate-600'
         }`}
       >
-        <span className="inline-flex items-center gap-2 truncate">
+        <span className="inline-flex items-center gap-2 min-w-0 truncate">
           {icon && <span className="shrink-0">{icon}</span>}
           <span
             className={`truncate ${
@@ -83,6 +85,16 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
           >
             {selectedOption?.label || placeholder || ''}
           </span>
+          {selectedOption?.badge && (
+            <span
+              className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                selectedOption.badgeClassName ||
+                'bg-sky-50 dark:bg-sky-950/60 text-[#0284C7] dark:text-sky-300 border-sky-200 dark:border-sky-800'
+              }`}
+            >
+              {selectedOption.badge}
+            </span>
+          )}
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-neutral-500 dark:text-slate-400 shrink-0 transition-transform duration-200 ${
@@ -114,10 +126,22 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
                     : 'text-neutral-700 dark:text-slate-200 font-medium hover:bg-neutral-100/80 dark:hover:bg-slate-800 hover:text-[#141414] dark:hover:text-white'
                 }`}
               >
-                <div className="truncate">
-                  <div className="truncate">{opt.label}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate">{opt.label}</span>
+                    {opt.badge && (
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold border ${
+                          opt.badgeClassName ||
+                          'bg-sky-50 dark:bg-sky-950/60 text-[#0284C7] dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    )}
+                  </div>
                   {opt.sublabel && (
-                    <div className="text-[10px] text-neutral-400 dark:text-slate-500 font-normal truncate">
+                    <div className="text-[10px] text-neutral-400 dark:text-slate-500 font-normal truncate mt-0.5">
                       {opt.sublabel}
                     </div>
                   )}

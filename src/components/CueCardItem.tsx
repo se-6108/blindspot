@@ -41,7 +41,7 @@ export const CueCardItem: React.FC<CueCardItemProps> = ({
       ? indicator.changes_in_percent
       : indicator.changes_in_point;
   const deltaNum = parseFloat(primaryDeltaString);
-  const { isUp, isDown, isFavorable, isUnfavorable } =
+  const { isUp, isDown, isFavorable, isUnfavorable, isNeutral } =
     evaluateChangeConnotation(deltaNum, indicator.direction_semantics);
 
   // Build smooth mini sparkline SVG path from historical_values
@@ -237,10 +237,14 @@ export const CueCardItem: React.FC<CueCardItemProps> = ({
               title={
                 indicator.direction_semantics === 'lower_is_better'
                   ? 'Indikator ini memiliki konotasi semakin rendah semakin baik'
+                  : indicator.direction_semantics === 'neutral'
+                  ? 'Indikator referensi netral (naik/turun tidak otomatis baik atau buruk)'
                   : 'Indikator ini memiliki konotasi semakin tinggi semakin baik'
               }
               className={`inline-flex items-center gap-1.5 text-xs font-extrabold font-mono-tabular px-2.5 py-1 rounded-xl border whitespace-nowrap shrink-0 ${
-                isFavorable
+                isNeutral
+                  ? 'bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border-sky-200 dark:border-slate-600'
+                  : isFavorable
                   ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300/80 dark:border-emerald-700/70'
                   : isUnfavorable
                   ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-300/80 dark:border-rose-700/70'

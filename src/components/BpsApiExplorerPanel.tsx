@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { apiFetch } from '../lib/apiClient';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { inferSuggestedDirectionSemantics } from '../utils/indicatorValidation';
 import { CustomDropdown } from './CustomDropdown';
 
 interface BpsApiExplorerPanelProps {
@@ -230,7 +231,9 @@ export const BpsApiExplorerPanel: React.FC<BpsApiExplorerPanelProps> = ({
       periods: 'Tahunan',
       release_date: `${hasTarget ? table.target_year : row.latest_year || table.target_year}-12-01`,
       category,
-      direction_semantics: isLowerBetter ? 'lower_is_better' : 'higher_is_better',
+      direction_semantics:
+        inferSuggestedDirectionSemantics(rowTitle) ||
+        (isLowerBetter ? 'lower_is_better' : 'higher_is_better'),
       changes_unit:
         effectiveUnit.includes('%') || effectiveUnit.toLowerCase().includes('persen')
           ? 'persen poin'

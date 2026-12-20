@@ -119,6 +119,38 @@ function computePearsonCorrelation(a: number[], b: number[]): number {
   return den === 0 ? 0 : num / den;
 }
 
+function getScopeBadge(ind: StrategicIndicator): {
+  label: string;
+  className: string;
+} {
+  if (ind.region_code === '6108' || /kapuas hulu/i.test(ind.region_name)) {
+    return {
+      label: 'Kapuas Hulu',
+      className:
+        'bg-sky-50 dark:bg-sky-950/70 text-[#0284C7] dark:text-sky-300 border-sky-200 dark:border-sky-800',
+    };
+  }
+  if (ind.region_code === '6100' || /kalimantan barat|kalbar/i.test(ind.region_name)) {
+    return {
+      label: 'Prov. Kalbar',
+      className:
+        'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800',
+    };
+  }
+  if (ind.region_code === '0000' || /nasional|indonesia/i.test(ind.region_name)) {
+    return {
+      label: 'Nasional',
+      className:
+        'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+    };
+  }
+  return {
+    label: ind.region_name || ind.region_code,
+    className:
+      'bg-neutral-100 dark:bg-slate-800 text-neutral-600 dark:text-slate-300 border-neutral-200 dark:border-slate-700',
+  };
+}
+
 export const GapminderExplorerSection: React.FC<
   GapminderExplorerSectionProps
 > = ({
@@ -129,10 +161,8 @@ export const GapminderExplorerSection: React.FC<
   onShowToast,
   onSelectIndicator,
 }) => {
-  const [primaryId, setPrimaryId] = useState<string>(
-    'kh_6108_pertumbuhan_ekonomi'
-  );
-  const [secondaryId, setSecondaryId] = useState<string>('kh_6108_kemiskinan');
+  const [primaryId, setPrimaryId] = useState<string>('');
+  const [secondaryId, setSecondaryId] = useState<string>('');
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('ALL');
   const [customSelectedYears, setCustomSelectedYears] = useState<string[]>([]);
   const [animProgress, setAnimProgress] = useState<number>(5);
@@ -152,25 +182,24 @@ export const GapminderExplorerSection: React.FC<
   }, [pauseTargetIdx]);
 
   useEffect(() => {
-    if (indicators.length > 0 && !indicators.some((i) => i.id === primaryId)) {
-      setPrimaryId(indicators[0].id);
+    if (primaryId && !indicators.some((i) => i.id === primaryId)) {
+      setPrimaryId('');
     }
     if (
-      indicators.length > 1 &&
-      !indicators.some((i) => i.id === secondaryId)
+      secondaryId &&
+      (!indicators.some((i) => i.id === secondaryId) || secondaryId === primaryId)
     ) {
-      setSecondaryId(indicators[1].id);
-    } else if (indicators.length === 1) {
-      setSecondaryId(indicators[0].id);
+      setSecondaryId('');
     }
   }, [indicators, primaryId, secondaryId]);
 
-  const primaryInd =
-    indicators.find((i) => i.id === primaryId) || indicators[0];
+  const primaryInd = primaryId
+    ? indicators.find((i) => i.id === primaryId)
+    : undefined;
   const secondaryInd =
-    indicators.find((i) => i.id === secondaryId) ||
-    indicators[1] ||
-    indicators[0];
+    secondaryId && secondaryId !== primaryId
+      ? indicators.find((i) => i.id === secondaryId)
+      : undefined;
 
   const rawSeriesBundle = useMemo(() => {
     if (!primaryInd || !secondaryInd) {
@@ -290,15 +319,30 @@ export const GapminderExplorerSection: React.FC<
 
   const dropdownOptions: DropdownOption[] = useMemo(
     () =>
-      indicators.map((ind) => ({
-        value: ind.id,
-        label: ind.name,
-        sublabel: `${ind.region_name} · ${ind.unit}`,
-      })),
+      indicators.map((ind) => {
+        const scope = getScopeBadge(ind);
+        return {
+          value: ind.id,
+          label: ind.name,
+          sublabel: `${ind.region_name} · ${ind.unit} · ${ind.year}`,
+          badge: scope.label,
+          badgeClassName: scope.className,
+        };
+      }),
     [indicators]
   );
 
-  if (!primaryInd || !secondaryInd || years.length === 0) {
+  const primaryDropdownOptions = useMemo(
+    () => dropdownOptions.filter((opt) => opt.value !== secondaryId),
+    [dropdownOptions, secondaryId]
+  );
+
+  const secondaryDropdownOptions = useMemo(
+    () => dropdownOptions.filter((opt) => opt.value !== primaryId),
+    [dropdownOptions, primaryId]
+  );
+
+  if (indicators.length === 0) {
     return (
       <section className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-8 text-center shadow-xs">
         <p className="text-sm font-bold text-[#141414] dark:text-white">
@@ -311,11 +355,13 @@ export const GapminderExplorerSection: React.FC<
     );
   }
 
+  const hasReadyComparison = Boolean(primaryInd && secondaryInd && years.length > 0);
+
   // Discrete year index (0..maxIdx) - hold previous year until arriving at new year during playback
   const safeIdx = isPlaying
     ? Math.min(maxIdx, Math.max(0, Math.floor(animProgress + 0.0001)))
     : Math.min(maxIdx, Math.max(0, Math.round(animProgress)));
-  const activeYearLabel = years[safeIdx] || primaryInd.year;
+  const activeYearLabel = years[safeIdx] || primaryInd?.year || '';
   const isAtEnd = !isPlaying && animProgress >= maxIdx - 0.01;
 
   const handleTogglePlay = () => {
@@ -372,12 +418,12 @@ export const GapminderExplorerSection: React.FC<
   const curveBottomY = areaBaseY - 38;
   const curveSpanH = Math.max(44, curveBottomY - curveTopY);
 
-  const minA = Math.min(...valsA);
-  const maxA = Math.max(...valsA);
+  const minA = valsA.length > 0 ? Math.min(...valsA) : 0;
+  const maxA = valsA.length > 0 ? Math.max(...valsA) : 1;
   const spanA = maxA - minA || 1;
 
-  const minB = Math.min(...valsB);
-  const maxB = Math.max(...valsB);
+  const minB = valsB.length > 0 ? Math.min(...valsB) : 0;
+  const maxB = valsB.length > 0 ? Math.max(...valsB) : 1;
   const spanB = maxB - minB || 1;
 
   const pointsA = valsA.map((v, idx) => {
@@ -479,11 +525,14 @@ export const GapminderExplorerSection: React.FC<
   const revealClipWidth = padL + progressRatio * plotW + 28;
 
   const pearsonR = computePearsonCorrelation(valsA, valsB);
-  const activePreset = CORRELATION_PRESETS.find(
-    (p) =>
-      (p.primaryId === primaryInd.id && p.secondaryId === secondaryInd.id) ||
-      (p.primaryId === secondaryInd.id && p.secondaryId === primaryInd.id)
-  );
+  const activePreset =
+    primaryInd && secondaryInd
+      ? CORRELATION_PRESETS.find(
+          (p) =>
+            (p.primaryId === primaryInd.id && p.secondaryId === secondaryInd.id) ||
+            (p.primaryId === secondaryInd.id && p.secondaryId === primaryInd.id)
+        )
+      : undefined;
 
   const curPtA = pointsA[safeIdx] || pointsA[pointsA.length - 1];
   const curPtB =
@@ -497,17 +546,17 @@ export const GapminderExplorerSection: React.FC<
   const pctRangeA = curPtA ? Math.round(((curPtA.val - minA) / spanA) * 100) : 100;
   const semA = evaluateChangeConnotation(
     diffYoYA,
-    primaryInd.direction_semantics
+    primaryInd?.direction_semantics || 'higher_is_better'
   );
 
-  const safeIdxB = Math.min(safeIdx, pointsB.length - 1);
+  const safeIdxB = Math.min(safeIdx, Math.max(0, pointsB.length - 1));
   const prevIdxB = Math.max(0, safeIdxB - 1);
   const diffYoYB = curPtB ? curPtB.val - (pointsB[prevIdxB]?.val ?? curPtB.val) : 0;
   const diffTotalB = curPtB ? curPtB.val - (pointsB[0]?.val ?? curPtB.val) : 0;
   const pctRangeB = curPtB ? Math.round(((curPtB.val - minB) / spanB) * 100) : 100;
   const semB = evaluateChangeConnotation(
     diffYoYB,
-    secondaryInd.direction_semantics
+    secondaryInd?.direction_semantics || 'higher_is_better'
   );
 
   const correlationStrengthLabel =
@@ -529,6 +578,7 @@ export const GapminderExplorerSection: React.FC<
       : 'Semua Periode';
 
   const handleExportTrendPng = () => {
+    if (!primaryInd || !secondaryInd || years.length === 0) return;
     const withAi = Boolean(includeAiInPng && trendAiAnalysis);
     downloadCorrelationTrendPng({
       primaryInd,
@@ -552,6 +602,9 @@ export const GapminderExplorerSection: React.FC<
     );
   };
 
+  const primaryScope = primaryInd ? getScopeBadge(primaryInd) : null;
+  const secondaryScope = secondaryInd ? getScopeBadge(secondaryInd) : null;
+
   return (
     <section className="space-y-6">
       <div className="bg-white dark:bg-[#111827] border border-neutral-200/95 dark:border-slate-800 rounded-3xl p-6 shadow-[0_4px_0_0_rgba(15,23,42,0.05),0_12px_28px_-6px_rgba(15,23,42,0.07)]">
@@ -561,11 +614,13 @@ export const GapminderExplorerSection: React.FC<
             <div className="flex items-center gap-2.5">
               <span className="inline-block w-2.5 h-6 rounded-full bg-[#0284C7] shrink-0" />
               <h2 className="text-base sm:text-lg font-extrabold text-[#141414] dark:text-white">
-                Kanvas Korelasi Deret Waktu ({years[0]}–{years[years.length - 1]})
+                {years.length > 0
+                  ? `Kanvas Korelasi Deret Waktu (${years[0]}–${years[years.length - 1]})`
+                  : 'Kanvas Korelasi Deret Waktu (Pilih 2 Indikator)'}
               </h2>
             </div>
             <p className="text-xs text-neutral-500 dark:text-slate-400 mt-1 pl-5">
-              Bandingkan dua indikator dalam satu kanvas waktu untuk menguji hubungan sebab-akibat pembangunan daerah.
+              Bandingkan dua indikator berbeda dalam satu kanvas waktu (perhatikan chip cakupan Kapuas Hulu / Prov. Kalbar / Nasional).
             </p>
           </div>
 
@@ -606,7 +661,11 @@ export const GapminderExplorerSection: React.FC<
                 Korelasi (r):
               </span>
               <span className="font-extrabold text-[#0284C7] dark:text-sky-400 text-sm">
-                {pearsonR >= 0 ? `+${pearsonR.toFixed(2)}` : pearsonR.toFixed(2)}
+                {hasReadyComparison
+                  ? pearsonR >= 0
+                    ? `+${pearsonR.toFixed(2)}`
+                    : pearsonR.toFixed(2)
+                  : '—'}
               </span>
             </div>
 
@@ -636,8 +695,9 @@ export const GapminderExplorerSection: React.FC<
 
               <button
                 type="button"
+                disabled={!hasReadyComparison}
                 onClick={handleExportTrendPng}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 transition-colors cursor-pointer whitespace-nowrap shadow-[0_3px_0_0_rgba(3,105,161,0.35)]"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap shadow-[0_3px_0_0_rgba(3,105,161,0.35)]"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
@@ -695,21 +755,21 @@ export const GapminderExplorerSection: React.FC<
             <span>Pilih Cepat Korelasi Indikator Relevan:</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {CORRELATION_PRESETS.map((preset) => {
+            {CORRELATION_PRESETS.filter(
+              (preset) =>
+                indicators.some((i) => i.id === preset.primaryId) &&
+                indicators.some((i) => i.id === preset.secondaryId)
+            ).map((preset) => {
               const isPresetActive =
-                primaryInd.id === preset.primaryId &&
-                secondaryInd.id === preset.secondaryId;
+                primaryInd?.id === preset.primaryId &&
+                secondaryInd?.id === preset.secondaryId;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   onClick={() => {
-                    if (indicators.some((i) => i.id === preset.primaryId)) {
-                      setPrimaryId(preset.primaryId);
-                    }
-                    if (indicators.some((i) => i.id === preset.secondaryId)) {
-                      setSecondaryId(preset.secondaryId);
-                    }
+                    setPrimaryId(preset.primaryId);
+                    setSecondaryId(preset.secondaryId);
                     setIsPlaying(false);
                     setPauseTargetIdx(null);
                     setAnimProgress(maxIdx);
@@ -727,31 +787,57 @@ export const GapminderExplorerSection: React.FC<
           </div>
         </div>
 
-        {/* Custom Rounded Dropdown Selectors */}
+        {/* Custom Rounded Dropdown Selectors with Scope Chip & Mutual Exclusion */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-5 items-end">
           <div>
-            <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0284C7] dark:text-sky-400 mb-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#0284C7]" />
-              <span>Sumbu Kiri (Indikator A)</span>
+            <label className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#0284C7] dark:text-sky-400 mb-1.5">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#0284C7]" />
+                <span>Sumbu Kiri (Indikator A)</span>
+              </span>
+              {primaryScope && (
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border normal-case tracking-normal ${primaryScope.className}`}
+                >
+                  Cakupan: {primaryScope.label}
+                </span>
+              )}
             </label>
             <CustomDropdown
-              value={primaryInd.id}
-              options={dropdownOptions}
-              onChange={(val) => setPrimaryId(val)}
+              value={primaryId}
+              placeholder="Pilih Indikator A..."
+              options={primaryDropdownOptions}
+              onChange={(val) => {
+                if (val && val === secondaryId) return;
+                setPrimaryId(val);
+              }}
               className="w-full"
               menuWidthClass="w-full min-w-[280px]"
             />
           </div>
 
           <div>
-            <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0D9488] dark:text-teal-400 mb-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#0D9488]" />
-              <span>Sumbu Kanan (Indikator B)</span>
+            <label className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#0D9488] dark:text-teal-400 mb-1.5">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#0D9488]" />
+                <span>Sumbu Kanan (Indikator B)</span>
+              </span>
+              {secondaryScope && (
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border normal-case tracking-normal ${secondaryScope.className}`}
+                >
+                  Cakupan: {secondaryScope.label}
+                </span>
+              )}
             </label>
             <CustomDropdown
-              value={secondaryInd.id}
-              options={dropdownOptions}
-              onChange={(val) => setSecondaryId(val)}
+              value={secondaryId}
+              placeholder="Pilih Indikator B..."
+              options={secondaryDropdownOptions}
+              onChange={(val) => {
+                if (val && val === primaryId) return;
+                setSecondaryId(val);
+              }}
               className="w-full"
               menuWidthClass="w-full min-w-[280px]"
             />
@@ -759,21 +845,42 @@ export const GapminderExplorerSection: React.FC<
         </div>
 
         {/* =====================================================================
-            SINGLE UNIFIED DUAL-AXIS CORRELATION CANVAS
+            SINGLE UNIFIED DUAL-AXIS CORRELATION CANVAS (or Empty Selection Guide)
            ===================================================================== */}
+        {!hasReadyComparison || !primaryInd || !secondaryInd ? (
+          <div className="mt-6 border border-dashed border-neutral-300 dark:border-slate-700 rounded-2xl p-10 text-center bg-gradient-to-b from-[#F8FAFC] to-white dark:from-[#0F172A] dark:to-[#111827]">
+            <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-[#0284C7] dark:text-sky-400 mb-3">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <h3 className="text-sm font-extrabold text-[#141414] dark:text-white">
+              Pilih Indikator A &amp; Indikator B untuk Memulai Eksplorasi
+            </h3>
+            <p className="text-xs text-neutral-500 dark:text-slate-400 mt-1.5 max-w-xl mx-auto leading-relaxed">
+              Pilih dua indikator yang berbeda pada dropdown <strong>Sumbu Kiri</strong> dan <strong>Sumbu Kanan</strong> (perhatikan label chip cakupan <strong>Kapuas Hulu</strong>, <strong>Prov. Kalbar</strong>, atau <strong>Nasional</strong>), atau klik salah satu paket korelasi cepat di atas.
+            </p>
+          </div>
+        ) : (
+        <>
         <div className="mt-6 border border-neutral-200/90 dark:border-slate-800 rounded-2xl p-5 bg-gradient-to-b from-[#F8FAFC] via-white to-white dark:from-[#0F172A] dark:via-[#111827] dark:to-[#111827]">
           {/* Canvas Top Legend & Discrete Year Badge */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 mb-2 border-b border-neutral-200/70 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-5 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
               <button
                 type="button"
                 onClick={() => onSelectIndicator(primaryInd)}
                 className="inline-flex items-center gap-2 font-bold text-[#141414] dark:text-slate-100 hover:text-[#0284C7] cursor-pointer"
               >
-                <span className="w-3 h-3 rounded-full bg-[#0284C7]" />
+                <span className="w-3 h-3 rounded-full bg-[#0284C7] shrink-0" />
                 <span>
                   {primaryInd.name} ({primaryInd.unit})
                 </span>
+                {primaryScope && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${primaryScope.className}`}
+                  >
+                    {primaryScope.label}
+                  </span>
+                )}
               </button>
 
               <button
@@ -781,10 +888,17 @@ export const GapminderExplorerSection: React.FC<
                 onClick={() => onSelectIndicator(secondaryInd)}
                 className="inline-flex items-center gap-2 font-bold text-[#141414] dark:text-slate-100 hover:text-[#0D9488] cursor-pointer"
               >
-                <span className="w-3 h-3 rounded-full bg-[#0D9488]" />
+                <span className="w-3 h-3 rounded-full bg-[#0D9488] shrink-0" />
                 <span>
                   {secondaryInd.name} ({secondaryInd.unit})
                 </span>
+                {secondaryScope && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${secondaryScope.className}`}
+                  >
+                    {secondaryScope.label}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -1216,8 +1330,15 @@ export const GapminderExplorerSection: React.FC<
                 <div className="text-base font-extrabold text-[#141414] dark:text-white leading-snug group-hover:text-[#0284C7] dark:group-hover:text-sky-400 transition-colors">
                   {primaryInd.name}
                 </div>
-                <div className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
-                  {primaryInd.region_name} · {primaryInd.period}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-1">
+                  {primaryScope && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${primaryScope.className}`}
+                    >
+                      {primaryScope.label}
+                    </span>
+                  )}
+                  <span>· {primaryInd.period}</span>
                 </div>
               </div>
 
@@ -1234,7 +1355,9 @@ export const GapminderExplorerSection: React.FC<
 
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold font-mono-tabular border ${
-                    semA.isFavorable
+                    semA.isNeutral
+                      ? 'bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border-sky-200 dark:border-slate-600'
+                      : semA.isFavorable
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                       : semA.isUnfavorable
                       ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
@@ -1306,8 +1429,15 @@ export const GapminderExplorerSection: React.FC<
                 <div className="text-base font-extrabold text-[#141414] dark:text-white leading-snug group-hover:text-[#0D9488] dark:group-hover:text-teal-400 transition-colors">
                   {secondaryInd.name}
                 </div>
-                <div className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
-                  {secondaryInd.region_name} · {secondaryInd.period}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-1">
+                  {secondaryScope && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${secondaryScope.className}`}
+                    >
+                      {secondaryScope.label}
+                    </span>
+                  )}
+                  <span>· {secondaryInd.period}</span>
                 </div>
               </div>
 
@@ -1324,7 +1454,9 @@ export const GapminderExplorerSection: React.FC<
 
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold font-mono-tabular border ${
-                    semB.isFavorable
+                    semB.isNeutral
+                      ? 'bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border-sky-200 dark:border-slate-600'
+                      : semB.isFavorable
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                       : semB.isUnfavorable
                       ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
@@ -1464,6 +1596,8 @@ export const GapminderExplorerSection: React.FC<
           officialNotes={`${primaryInd.notes} | ${secondaryInd.notes}`}
           onAnalysisChange={setTrendAiAnalysis}
         />
+        </>
+        )}
       </div>
     </section>
   );

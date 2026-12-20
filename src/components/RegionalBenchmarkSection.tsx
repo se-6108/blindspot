@@ -472,7 +472,13 @@ export const RegionalBenchmarkSection: React.FC<
             return `${r.shortName} (${r.yearUsed}): ${r.val.toFixed(m.decimals)} ${m.unit}${deltaStr}`;
           })
           .join(', ');
-        return `${m.title} [${m.direction_semantics === 'lower_is_better' ? 'lebih rendah lebih baik' : 'lebih tinggi lebih baik'}] -> ${regParts}`;
+        return `${m.title} [${
+          m.direction_semantics === 'lower_is_better'
+            ? 'lebih rendah lebih baik'
+            : m.direction_semantics === 'neutral'
+            ? 'netral / angka referensi'
+            : 'lebih tinggi lebih baik'
+        }] -> ${regParts}`;
       })
       .join(' | ');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -944,6 +950,8 @@ export const RegionalBenchmarkSection: React.FC<
                       · Diperbarui: {formatIndonesianDate(metric.releaseDate)} ·{' '}
                       {metric.direction_semantics === 'lower_is_better'
                         ? 'Semakin rendah semakin baik'
+                        : metric.direction_semantics === 'neutral'
+                        ? 'Netral / angka referensi kontekstual'
                         : 'Semakin tinggi semakin baik'}
                     </div>
                   </div>
@@ -1129,7 +1137,9 @@ export const RegionalBenchmarkSection: React.FC<
                                     <span className="text-slate-400">Perubahan YoY:</span>
                                     <span
                                       className={`inline-flex items-center gap-0.5 font-mono-tabular font-extrabold ${
-                                        rowSem.isFavorable
+                                        rowSem.isNeutral
+                                          ? 'text-sky-300'
+                                          : rowSem.isFavorable
                                           ? 'text-emerald-400'
                                           : rowSem.isUnfavorable
                                           ? 'text-rose-400'
@@ -1427,7 +1437,9 @@ export const RegionalBenchmarkSection: React.FC<
                                     <span className="text-slate-400">Perubahan YoY:</span>
                                     <span
                                       className={`font-mono-tabular font-extrabold ${
-                                        rowSem.isFavorable
+                                        rowSem.isNeutral
+                                          ? 'text-sky-300'
+                                          : rowSem.isFavorable
                                           ? 'text-emerald-400'
                                           : rowSem.isUnfavorable
                                           ? 'text-rose-400'
@@ -1831,7 +1843,9 @@ export const RegionalBenchmarkSection: React.FC<
                 <div className="pt-3 border-t border-neutral-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
                   <span
                     className={`font-bold ${
-                      khVsKalbarSem.isFavorable
+                      khVsKalbarSem.isNeutral
+                        ? 'text-slate-700 dark:text-sky-300'
+                        : khVsKalbarSem.isFavorable
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-amber-700 dark:text-amber-400'
                     }`}

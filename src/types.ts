@@ -3,7 +3,10 @@ export type IndicatorCategory =
   | 'Statistik Demografi & Sosial'
   | 'Statistik Lingkungan Hidup & Multi-Domain';
 
-export type DirectionSemantics = 'higher_is_better' | 'lower_is_better';
+export type DirectionSemantics =
+  | 'higher_is_better'
+  | 'lower_is_better'
+  | 'neutral';
 export type ChangesUnit =
   | 'persen'
   | 'poin'
@@ -13,7 +16,9 @@ export type ChangesUnit =
   | 'ribu jiwa'
   | 'ribu ton'
   | 'juta Rupiah'
-  | 'triliun Rupiah';
+  | 'triliun Rupiah'
+  | 'Rp/kapita/bulan'
+  | (string & {});
 export type PeriodCadence = 'Tahunan' | 'Semesteran' | 'Triwulanan' | 'Bulanan';
 export type RegionLevel = 'Nasional' | 'Provinsi' | 'Kabupaten' | 'Kota';
 
@@ -31,7 +36,7 @@ export const BLUEPRINT_CONSTRAINTS = {
   FACTFULNESS_MYTH_MAX_LENGTH: 320,
   FACTFULNESS_REALITY_MAX_LENGTH: 420,
   CHANGES_MAX_LENGTH: 32,
-  CHANGES_UNIT_MAX_LENGTH: 24,
+  CHANGES_UNIT_MAX_LENGTH: 40,
   PERIOD_MAX_LENGTH: 60,
   YEAR_PATTERN: /^[0-9]{4}$/,
   REGION_CODE_MIN_LENGTH: 4,
@@ -197,6 +202,7 @@ export interface NewIndicatorScrapeResult {
   factfulness_reality: string;
   source_reference: string;
   source_url: string;
+  sirusa_url?: string;
   evidence_snippet: string;
   domain_trust: ScrapeDomainTrust;
   availability_status: ScrapeAvailabilityStatus;

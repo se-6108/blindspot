@@ -96,10 +96,10 @@ export const NewIndicatorScrapeBar: React.FC<NewIndicatorScrapeBarProps> = ({
       <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-neutral-100 dark:border-slate-800">
         <div>
           <h4 className="text-sm font-extrabold text-[#141414] dark:text-white">
-            Ambil Nilai Otomatis dari Scrape BPS (Indikator Baru)
+            Tarik Otomatis Data BPS, Metadata SIRUSA &amp; Narasi AI
           </h4>
           <p className="text-xs text-neutral-500 dark:text-slate-400 mt-0.5">
-            Ketik nama indikator yang ingin ditambahkan, lalu tarik angka resmi, satuan, deret historis, dan sumber BPS secara otomatis sebelum disimpan.
+            Ketik nama indikator baru untuk menarik nilai resmi, deret tahun, satuan, definisi SIRUSA BPS, serta ringkasan dan narasi awal secara otomatis.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -194,7 +194,7 @@ export const NewIndicatorScrapeBar: React.FC<NewIndicatorScrapeBarProps> = ({
             ) : (
               <>
                 <Search className="w-4 h-4" />
-                <span>Scrape Nilai</span>
+                <span>Tarik Data + SIRUSA</span>
               </>
             )}
           </button>
@@ -283,6 +283,11 @@ export const NewIndicatorScrapeBar: React.FC<NewIndicatorScrapeBarProps> = ({
                     ? 'Domain Pemerintah (.go.id)'
                     : 'Sumber Sekunder'}
                 </span>
+                {result.direction_semantics === 'neutral' && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border border-sky-200 dark:border-slate-600">
+                    Interpretasi: Netral / Referensi
+                  </span>
+                )}
               </div>
 
               {/* Extracted Value Row */}
@@ -333,15 +338,28 @@ export const NewIndicatorScrapeBar: React.FC<NewIndicatorScrapeBarProps> = ({
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-neutral-500 dark:text-slate-400">
               <span className="truncate max-w-md">{result.source_reference}</span>
-              <a
-                href={result.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-bold text-[#0284C7] dark:text-sky-400 hover:underline whitespace-nowrap"
-              >
-                <span>Buka Sumber BPS</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
+              <div className="flex flex-wrap items-center gap-3">
+                {result.sirusa_url && (
+                  <a
+                    href={result.sirusa_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-slate-700 dark:text-sky-300 hover:underline whitespace-nowrap"
+                  >
+                    <span>Metadata SIRUSA</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                <a
+                  href={result.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-[#0284C7] dark:text-sky-400 hover:underline whitespace-nowrap"
+                >
+                  <span>Buka Sumber BPS</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
             </div>
           </div>
 

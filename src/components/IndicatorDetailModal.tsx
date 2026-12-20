@@ -329,7 +329,7 @@ export const IndicatorDetailModal: React.FC<IndicatorDetailModalProps> = ({
       ? indicator.changes_in_percent
       : indicator.changes_in_point;
   const deltaNum = parseFloat(primaryDeltaString);
-  const { isUp, isDown, isFavorable, isUnfavorable } =
+  const { isUp, isDown, isFavorable, isUnfavorable, isNeutral } =
     evaluateChangeConnotation(deltaNum, indicator.direction_semantics);
 
   const selectedPt =
@@ -394,7 +394,9 @@ export const IndicatorDetailModal: React.FC<IndicatorDetailModalProps> = ({
             <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono-tabular">
               <span
                 className={`inline-flex items-center gap-1.5 text-sm font-extrabold px-3 py-1.5 rounded-xl border ${
-                  isFavorable
+                  isNeutral
+                    ? 'bg-sky-50 dark:bg-slate-800 text-slate-700 dark:text-sky-200 border-sky-200 dark:border-slate-600'
+                    : isFavorable
                     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300/80 dark:border-emerald-700/70'
                     : isUnfavorable
                     ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-300/80 dark:border-rose-700/70'

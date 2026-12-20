@@ -1356,7 +1356,7 @@ export interface MultiRegionMetricDataset {
   unit: string;
   decimals: number;
   maxScale: number;
-  direction_semantics: 'higher_is_better' | 'lower_is_better';
+  direction_semantics: 'higher_is_better' | 'lower_is_better' | 'neutral';
   sourceNote: string;
   releaseDate: string;
   /** Latest numeric values keyed by region_code (all 16 regions) */

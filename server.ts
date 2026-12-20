@@ -100,17 +100,22 @@ function dedupeModels(models: (string | undefined)[]): string[] {
   return result;
 }
 
-/**
- * Returns configured external AI providers ordered from smartest flagship model to fast fallback.
- * Users never choose models manually; the backend automatically falls back when tokens/quotas run out.
- */
-function getConfiguredExternalProviders(): ExternalProviderConfig[] {
+interface TieredModelStep {
+  provider: ExternalProviderConfig;
+  model: string;
+  tier: 1 | 2 | 3;
+}
+
+function getConfiguredExternalProviderMap(): Map<
+  ExternalProviderId,
+  ExternalProviderConfig
+> {
   dotenv.config({ override: true });
-  const providers: ExternalProviderConfig[] = [];
+  const map = new Map<ExternalProviderId, ExternalProviderConfig>();
 
   const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
   if (nvidiaKey && nvidiaKey !== 'MY_NVIDIA_API_KEY') {
-    providers.push({
+    map.set('nvidia', {
       id: 'nvidia',
       label: 'NVIDIA NIM',
       endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
@@ -127,15 +132,15 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const cerebrasKey = process.env.CEREBRAS_API_KEY?.trim();
   if (cerebrasKey && cerebrasKey !== 'MY_CEREBRAS_API_KEY') {
-    providers.push({
+    map.set('cerebras', {
       id: 'cerebras',
       label: 'Cerebras',
       endpoint: 'https://api.cerebras.ai/v1/chat/completions',
       apiKey: cerebrasKey,
       models: dedupeModels([
         process.env.CEREBRAS_MODEL,
-        'gpt-oss-120b',
         'qwen-3-235b-a22b-instruct-2507',
+        'gpt-oss-120b',
         'llama-3.3-70b',
       ]),
     });
@@ -143,7 +148,7 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey && groqKey !== 'MY_GROQ_API_KEY') {
-    providers.push({
+    map.set('groq', {
       id: 'groq',
       label: 'Groq',
       endpoint: 'https://api.groq.com/openai/v1/chat/completions',
@@ -151,8 +156,8 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
       models: dedupeModels([
         process.env.GROQ_MODEL,
         'moonshotai/kimi-k2-instruct',
-        'llama-3.3-70b-versatile',
         'openai/gpt-oss-120b',
+        'llama-3.3-70b-versatile',
         'meta-llama/llama-4-maverick-17b-128e-instruct',
         'qwen/qwen3-32b',
         'openai/gpt-oss-20b',
@@ -164,7 +169,7 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
   if (openRouterKey && openRouterKey !== 'MY_OPENROUTER_API_KEY') {
     const appUrl = process.env.APP_URL?.trim() || 'https://blindspot.kapuashulu.id';
-    providers.push({
+    map.set('openrouter', {
       id: 'openrouter',
       label: 'OpenRouter',
       endpoint: 'https://openrouter.ai/api/v1/chat/completions',
@@ -186,22 +191,22 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const mistralKey = process.env.MISTRAL_API_KEY?.trim();
   if (mistralKey && mistralKey !== 'MY_MISTRAL_API_KEY') {
-    providers.push({
+    map.set('mistral', {
       id: 'mistral',
       label: 'Mistral',
       endpoint: 'https://api.mistral.ai/v1/chat/completions',
       apiKey: mistralKey,
       models: dedupeModels([
         process.env.MISTRAL_MODEL,
-        'mistral-small-latest',
         'mistral-large-latest',
+        'mistral-small-latest',
       ]),
     });
   }
 
   const sambanovaKey = process.env.SAMBANOVA_API_KEY?.trim();
   if (sambanovaKey && sambanovaKey !== 'MY_SAMBANOVA_API_KEY') {
-    providers.push({
+    map.set('sambanova', {
       id: 'sambanova',
       label: 'SambaNova',
       endpoint: 'https://api.sambanova.ai/v1/chat/completions',
@@ -216,7 +221,7 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim();
   if (deepseekKey && deepseekKey !== 'MY_DEEPSEEK_API_KEY') {
-    providers.push({
+    map.set('deepseek', {
       id: 'deepseek',
       label: 'DeepSeek',
       endpoint: 'https://api.deepseek.com/chat/completions',
@@ -227,7 +232,7 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
 
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   if (openaiKey && openaiKey !== 'MY_OPENAI_API_KEY') {
-    providers.push({
+    map.set('openai', {
       id: 'openai',
       label: 'OpenAI',
       endpoint: 'https://api.openai.com/v1/chat/completions',
@@ -243,7 +248,7 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     const normalizedEndpoint = customBaseUrl.endsWith('/chat/completions')
       ? customBaseUrl
       : `${customBaseUrl.replace(/\/+$/, '')}/chat/completions`;
-    providers.push({
+    map.set('custom', {
       id: 'custom',
       label: 'External AI',
       endpoint: normalizedEndpoint,
@@ -252,7 +257,69 @@ function getConfiguredExternalProviders(): ExternalProviderConfig[] {
     });
   }
 
-  return providers;
+  return map;
+}
+
+function buildTieredExternalQueue(
+  providerMap: Map<ExternalProviderId, ExternalProviderConfig>
+): TieredModelStep[] {
+  const queue: TieredModelStep[] = [];
+  const seen = new Set<string>();
+
+  const pushIfConfigured = (
+    providerId: ExternalProviderId,
+    model: string | undefined,
+    tier: 1 | 2 | 3
+  ) => {
+    const trimmed = model?.trim();
+    const provider = providerMap.get(providerId);
+    if (!provider || !trimmed) return;
+    const key = `${providerId}::${trimmed}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    queue.push({ provider, model: trimmed, tier });
+  };
+
+  pushIfConfigured('nvidia', process.env.NVIDIA_MODEL, 1);
+  pushIfConfigured('cerebras', process.env.CEREBRAS_MODEL, 1);
+  pushIfConfigured('groq', process.env.GROQ_MODEL, 1);
+  pushIfConfigured('openrouter', process.env.OPENROUTER_MODEL, 1);
+  pushIfConfigured('mistral', process.env.MISTRAL_MODEL, 1);
+  pushIfConfigured('sambanova', process.env.SAMBANOVA_MODEL, 1);
+  pushIfConfigured('custom', process.env.EXTERNAL_AI_MODEL, 1);
+
+  // TIER 1: Flagship Frontier Models across providers
+  pushIfConfigured('nvidia', 'deepseek-ai/deepseek-v3.2', 1);
+  pushIfConfigured('cerebras', 'qwen-3-235b-a22b-instruct-2507', 1);
+  pushIfConfigured('nvidia', 'qwen/qwen3-235b-a22b', 1);
+  pushIfConfigured('deepseek', 'deepseek-chat', 1);
+  pushIfConfigured('cerebras', 'gpt-oss-120b', 1);
+  pushIfConfigured('nvidia', 'deepseek-ai/deepseek-r1', 1);
+  pushIfConfigured('groq', 'moonshotai/kimi-k2-instruct', 1);
+  pushIfConfigured('groq', 'openai/gpt-oss-120b', 1);
+  pushIfConfigured('sambanova', 'DeepSeek-V3-0324', 1);
+  pushIfConfigured('mistral', 'mistral-large-latest', 1);
+  pushIfConfigured('openrouter', 'deepseek/deepseek-chat-v3-0324:free', 1);
+  pushIfConfigured('openrouter', 'qwen/qwen3-235b-a22b:free', 1);
+  pushIfConfigured('openai', 'gpt-4o-mini', 1);
+
+  // TIER 2: Strong 70B / Maverick / Mistral Small Workhorses
+  pushIfConfigured('groq', 'llama-3.3-70b-versatile', 2);
+  pushIfConfigured('nvidia', 'meta/llama-3.3-70b-instruct', 2);
+  pushIfConfigured('cerebras', 'llama-3.3-70b', 2);
+  pushIfConfigured('groq', 'meta-llama/llama-4-maverick-17b-128e-instruct', 2);
+  pushIfConfigured('sambanova', 'Meta-Llama-3.3-70B-Instruct', 2);
+  pushIfConfigured('mistral', 'mistral-small-latest', 2);
+  pushIfConfigured('openrouter', 'meta-llama/llama-3.3-70b-instruct:free', 2);
+
+  // TIER 3: High-Quota Safety Net
+  pushIfConfigured('openrouter', 'google/gemma-3-27b-it:free', 3);
+  pushIfConfigured('openrouter', 'openrouter/free', 3);
+  pushIfConfigured('groq', 'qwen/qwen3-32b', 3);
+  pushIfConfigured('groq', 'openai/gpt-oss-20b', 3);
+  pushIfConfigured('groq', 'llama-3.1-8b-instant', 3);
+
+  return queue;
 }
 
 function getGenAIClient(): GoogleGenAI | null {
@@ -329,88 +396,89 @@ function clampString(val: unknown, maxLen: number): string {
   return val.slice(0, maxLen).trim();
 }
 
-async function callExternalOpenAICompatible(
+async function callSingleExternalModel(
   provider: ExternalProviderConfig,
+  model: string,
   systemPrompt: string,
   userPrompt: string,
-  temperature = 0.3
-): Promise<{ parsed: any; modelUsed: string }> {
-  let lastError: Error = new Error(`Provider ${provider.label} unavailable`);
+  temperature = 0.3,
+  deadProviders?: Set<ExternalProviderId>
+): Promise<{ parsed: any; modelUsed: string } | null> {
+  if (deadProviders?.has(provider.id)) return null;
 
-  for (const model of provider.models) {
-    try {
-      const isReasoningModel =
-        model.includes('gpt-oss') ||
-        model.includes('deepseek-r1') ||
-        model.includes('deepseek-v3.2') ||
-        model.includes('qwen3') ||
-        model.includes('qwq');
+  try {
+    const isReasoningModel =
+      model.includes('gpt-oss') ||
+      model.includes('deepseek-r1') ||
+      model.includes('deepseek-v3.2') ||
+      model.includes('qwen3') ||
+      model.includes('qwen-3') ||
+      model.includes('qwq');
 
-      const basePayload: Record<string, any> = {
-        model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature,
-      };
-      if (!isReasoningModel) {
-        basePayload.response_format = { type: 'json_object' };
-      } else if (model.includes('gpt-oss')) {
-        basePayload.reasoning_effort = 'low';
-      }
-
-      const response = await fetch(provider.endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${provider.apiKey}`,
-          ...(provider.extraHeaders || {}),
-        },
-        body: JSON.stringify(basePayload),
-        signal: AbortSignal.timeout(35000),
-      });
-
-      if (!response.ok) {
-        if ((response.status === 400 || response.status === 422) && !isReasoningModel) {
-          const retryRes = await fetch(provider.endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${provider.apiKey}`,
-              ...(provider.extraHeaders || {}),
-            },
-            body: JSON.stringify({
-              model,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt },
-              ],
-              temperature,
-            }),
-            signal: AbortSignal.timeout(35000),
-          });
-          if (retryRes.ok) {
-            const retryJson: any = await retryRes.json();
-            const content = retryJson?.choices?.[0]?.message?.content || '{}';
-            const parsed = extractJsonFromText(content);
-            return { parsed, modelUsed: model };
-          }
-        }
-        lastError = new Error(`HTTP ${response.status} from ${provider.id} (${model})`);
-        continue;
-      }
-
-      const data: any = await response.json();
-      const content = data?.choices?.[0]?.message?.content || '{}';
-      const parsed = extractJsonFromText(content);
-      return { parsed, modelUsed: model };
-    } catch (err: any) {
-      lastError = err instanceof Error ? err : new Error(String(err));
+    const basePayload: Record<string, any> = {
+      model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature,
+    };
+    if (!isReasoningModel) {
+      basePayload.response_format = { type: 'json_object' };
+    } else if (model.includes('gpt-oss')) {
+      basePayload.reasoning_effort = 'low';
     }
-  }
 
-  throw lastError;
+    const response = await fetch(provider.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${provider.apiKey}`,
+        ...(provider.extraHeaders || {}),
+      },
+      body: JSON.stringify(basePayload),
+      signal: AbortSignal.timeout(22000),
+    });
+
+    if (!response.ok) {
+      if ((response.status === 400 || response.status === 422) && !isReasoningModel) {
+        const retryRes = await fetch(provider.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${provider.apiKey}`,
+            ...(provider.extraHeaders || {}),
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature,
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (retryRes.ok) {
+          const retryJson: any = await retryRes.json();
+          const content = retryJson?.choices?.[0]?.message?.content || '{}';
+          const parsed = extractJsonFromText(content);
+          return { parsed, modelUsed: model };
+        }
+      }
+      if (response.status === 401 || response.status === 403) {
+        deadProviders?.add(provider.id);
+      }
+      return null;
+    }
+
+    const data: any = await response.json();
+    const content = data?.choices?.[0]?.message?.content || '{}';
+    const parsed = extractJsonFromText(content);
+    return { parsed, modelUsed: model };
+  } catch {
+    return null;
+  }
 }
 
 function decodeXmlEntities(text: string): string {
@@ -609,7 +677,7 @@ function extractInteractionTextAndLinks(interaction: any): {
 }
 
 /**
- * Automatically cascades from the smartest configured AI model downward when tokens/rate limits hit.
+ * Automatically cascades from the smartest configured AI model downward across providers when tokens/rate limits hit.
  * Enriches prompts with live recent Indonesian news context & Gemini Google Search grounding when requested.
  */
 async function runSmartAiCascade(
@@ -632,60 +700,44 @@ async function runSmartAiCascade(
   }
 
   const ai = getGenAIClient();
-  const configuredExternal = getConfiguredExternalProviders();
+  const providerMap = getConfiguredExternalProviderMap();
+  const tieredQueue = buildTieredExternalQueue(providerMap);
+  const deadProviders = new Set<ExternalProviderId>();
 
-  // Prioritize Gemini Interactions API with Google Search grounding when requested
-  if (enableWebSearch && ai) {
-    try {
-      const interaction = await (ai as any).interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: enrichedUserPrompt,
-        system_instruction: systemPrompt,
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
-      const { text, links } = extractInteractionTextAndLinks(interaction);
-      const parsed = extractJsonFromText(text || '{}');
-      if (parsed && validateParsed(parsed)) {
-        return {
-          parsed,
-          groundingSources: mergeUniqueLinks(links, newsLinks),
-        };
-      }
-    } catch {
-      // Cascade seamlessly to external providers / standard Gemini fallback
-    }
-  }
-
-  for (const provider of configuredExternal) {
-    try {
-      const { parsed } = await callExternalOpenAICompatible(
-        provider,
+  const runTier = async (tier: 1 | 2 | 3) => {
+    const steps = tieredQueue.filter((s) => s.tier === tier);
+    for (const step of steps) {
+      const res = await callSingleExternalModel(
+        step.provider,
+        step.model,
         systemPrompt,
         enrichedUserPrompt,
-        temperature
+        temperature,
+        deadProviders
       );
-      if (parsed && validateParsed(parsed)) {
-        return { parsed, groundingSources: newsLinks };
+      if (res && validateParsed(res.parsed)) {
+        return { parsed: res.parsed, groundingSources: newsLinks };
       }
-    } catch {
-      // Automatically cascade to the next configured provider/model
     }
-  }
+    return null;
+  };
 
-  // Fallback to Gemini Interactions API without search tool (+ Gemma 3 high-RPD fallback)
-  if (ai) {
-    const geminiModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemma-3-27b-it'];
-    for (const model of geminiModels) {
+  const tryGeminiSdkModels = async (models: string[], withSearchTool: boolean) => {
+    if (!ai) return null;
+    for (const model of models) {
       const isGemma = model.startsWith('gemma-');
       if (!isGemma) {
         try {
-          const interaction = await (ai as any).interactions.create({
+          const interactionPayload: Record<string, any> = {
             model,
             input: enrichedUserPrompt,
             system_instruction: systemPrompt,
             store: false,
-          });
+          };
+          if (withSearchTool) {
+            interactionPayload.tools = [{ type: 'google_search' }];
+          }
+          const interaction = await (ai as any).interactions.create(interactionPayload);
           const { text, links } = extractInteractionTextAndLinks(interaction);
           const parsed = extractJsonFromText(text || '{}');
           if (parsed && validateParsed(parsed)) {
@@ -699,12 +751,15 @@ async function runSmartAiCascade(
         }
       }
       try {
+        const config: Record<string, any> = isGemma
+          ? { temperature }
+          : withSearchTool
+          ? { temperature, tools: [{ googleSearch: {} }] }
+          : { temperature, responseMimeType: 'application/json' };
         const response = await ai.models.generateContent({
           model,
           contents: `${systemPrompt}\n\n${enrichedUserPrompt}`,
-          config: isGemma
-            ? { temperature }
-            : { temperature, responseMimeType: 'application/json' },
+          config,
         });
         const parsed = extractJsonFromText(response.text || '{}');
         if (parsed && validateParsed(parsed)) {
@@ -717,10 +772,45 @@ async function runSmartAiCascade(
           };
         }
       } catch {
-        // Try next Gemini/Gemma model
+        // Try next model
       }
     }
+    return null;
+  };
+
+  // TIER 0: Live Web-Grounded Frontier Gemini when requested
+  if (enableWebSearch && ai) {
+    const groundedResult = await tryGeminiSdkModels(['gemini-4-hydrogen'], true);
+    if (groundedResult) return groundedResult;
   }
+
+  // TIER 1: Smartest Flagship Models across configured external providers
+  const tier1Result = await runTier(1);
+  if (tier1Result) return tier1Result;
+
+  // Ungrounded Frontier Gemini fallback
+  if (ai) {
+    const frontierGemini = await tryGeminiSdkModels(['gemini-4-hydrogen'], false);
+    if (frontierGemini) return frontierGemini;
+  }
+
+  // TIER 2: Strong 70B / Maverick / Mistral Small Workhorses
+  const tier2Result = await runTier(2);
+  if (tier2Result) return tier2Result;
+
+  if (ai) {
+    const liteGemini = await tryGeminiSdkModels(['gemini-3.5-flash-lite'], false);
+    if (liteGemini) return liteGemini;
+  }
+
+  // TIER 3: High-Quota Safety Net (Gemma 3 27B / OpenRouter Free / Qwen3-32B / GPT-OSS-20B / Llama 8B)
+  if (ai) {
+    const gemmaSafety = await tryGeminiSdkModels(['gemma-3-27b-it'], false);
+    if (gemmaSafety) return gemmaSafety;
+  }
+
+  const tier3Result = await runTier(3);
+  if (tier3Result) return tier3Result;
 
   throw new Error('ALL_AI_MODELS_UNAVAILABLE');
 }
@@ -738,9 +828,11 @@ async function startServer() {
     const title = clampString(body.title, 220);
     const subtitle = clampString(body.subtitle, 220);
     const unit = clampString(body.unit, 80);
-    const directionSemantics =
+    const directionSemantics: 'higher_is_better' | 'lower_is_better' | 'neutral' =
       body.directionSemantics === 'lower_is_better'
         ? 'lower_is_better'
+        : body.directionSemantics === 'neutral'
+        ? 'neutral'
         : 'higher_is_better';
     const seriesSummary = clampString(body.seriesSummary, 1800);
     const selectedYear = clampString(body.selectedYear, 32);
@@ -798,6 +890,8 @@ ATURAN KETAT YANG WAJIB DIPATUHI:
 - Arah Interpretasi Kinerja: ${
       directionSemantics === 'lower_is_better'
         ? 'Semakin RENDAH angka ini semakin BAIK (contoh: kemiskinan, pengangguran, ketimpangan, inflasi)'
+        : directionSemantics === 'neutral'
+        ? 'NETRAL / angka referensi kontekstual (kenaikan atau penurunan tidak otomatis berarti baik atau buruk, contoh: Garis Kemiskinan, Jumlah Penduduk, Kepadatan Penduduk, Upah Minimum, Rasio Jenis Kelamin)'
         : 'Semakin TINGGI angka ini semakin BAIK (contoh: pertumbuhan ekonomi, IPM, UHH, HLS, PDRB, daya beli)'
     }
 - Tahun Sorotan: ${selectedYear || 'Terbaru'}
@@ -1584,6 +1678,133 @@ Kembalikan HANYA JSON valid:
     } catch {
       return [];
     }
+  }
+
+  function isAllowedSirusaHost(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return host === 'sirusa.web.bps.go.id' || host === 'sirusa.bps.go.id';
+    } catch {
+      return false;
+    }
+  }
+
+  function extractCleanHtmlText(html: string): string {
+    const withoutNoise = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+      .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+      .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+      .replace(/<header[\s\S]*?<\/header>/gi, ' ');
+    return stripHtmlTags(withoutNoise).replace(/\s+/g, ' ').trim();
+  }
+
+  function inferDirectionSemanticsFallback(
+    indicatorName: string
+  ): 'higher_is_better' | 'lower_is_better' | 'neutral' {
+    const name = indicatorName.toLowerCase();
+    if (
+      /garis kemiskinan|jumlah penduduk|kepadatan penduduk|rasio jenis kelamin|sex ratio|upah minimum|umk|ump|luas wilayah|jumlah rumah tangga|jumlah desa|jumlah kecamatan|rata-rata pengeluaran|biaya hidup|jumlah angkatan kerja|penduduk usia kerja|inflasi inti|harga eceran/i.test(
+        name
+      )
+    ) {
+      return 'neutral';
+    }
+    if (
+      /miskin|kemiskinan|pengangguran|tpt|gini|ketimpangan|stunting|kematian|akb|aki|buta huruf|putus sekolah|inflasi|kriminalitas|bencana|p0|p1|p2|kedalaman|keparahan|morbiditas|keluhan kesehatan/i.test(
+        name
+      )
+    ) {
+      return 'lower_is_better';
+    }
+    return 'higher_is_better';
+  }
+
+  async function fetchSirusaMetadataEvidence(
+    indicatorName: string,
+    customQuery = ''
+  ): Promise<{
+    url: string;
+    title: string;
+    snippet: string;
+    definition: string;
+  } | null> {
+    const cleanInd = indicatorName.replace(/[^\w\s()\-.,%]/g, ' ').trim();
+    const coreInd = cleanInd.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim() || cleanInd;
+    const term = customQuery.replace(/[^\w\s()\-.,]/g, ' ').trim() || coreInd;
+    if (term.length < 2) return null;
+
+    const searchQueries = [
+      `site:sirusa.web.bps.go.id "${term}"`,
+      `site:sirusa.bps.go.id "${term}"`,
+    ];
+
+    let candidates: Omit<RetrievedEvidence, 'index'>[] = [];
+    for (const q of searchQueries) {
+      const found = await searchDuckDuckGoHtml(q);
+      const valid = found.filter((item) => isAllowedSirusaHost(item.url));
+      if (valid.length > 0) {
+        candidates = valid;
+        break;
+      }
+    }
+
+    // Rank metadata detail pages ahead of generic listing pages
+    const scored = candidates.sort((a, b) => {
+      const score = (u: string, t: string) => {
+        let s = 0;
+        if (/\/metadata\/indikator/i.test(u)) s += 5;
+        if (/\/indikator\//i.test(u) || /\/detail/i.test(u) || /id=/i.test(u)) s += 4;
+        if (/metadata/i.test(u)) s += 2;
+        if (t.toLowerCase().includes(term.toLowerCase())) s += 3;
+        return s;
+      };
+      return score(b.url, b.title) - score(a.url, a.title);
+    });
+
+    const top = scored[0];
+    if (!top) return null;
+
+    let fetchedDefinition = '';
+    if (isAllowedSirusaHost(top.url)) {
+      try {
+        const resp = await fetch(top.url, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(5500),
+        });
+        if (resp.ok && isAllowedSirusaHost(resp.url || top.url)) {
+          const html = (await resp.text()).slice(0, 260000);
+          const text = extractCleanHtmlText(html);
+          if (text.length > 40) {
+            // Prioritize section near Definisi / Konsep / Interpretasi if present
+            const matchIdx = text.search(/Definisi\s*[:\-]|Konsep\s*[:\-]|Deskripsi\s*[:\-]|Interpretasi\s*[:\-]/i);
+            const sliceStart = matchIdx >= 0 ? matchIdx : 0;
+            fetchedDefinition = clampString(text.slice(sliceStart, sliceStart + 900), 900);
+          }
+        }
+      } catch {
+        // Ignore direct fetch failure and rely on search snippet
+      }
+    }
+
+    const bestSnippet = clampString(fetchedDefinition || top.snippet || '', 900);
+    if (!bestSnippet) return null;
+
+    return {
+      url: top.url,
+      title: clampString(top.title || `Metadata SIRUSA BPS — ${indicatorName}`, 220),
+      snippet: bestSnippet,
+      definition: clampString(fetchedDefinition || top.snippet || '', 550),
+    };
   }
 
   async function fetchLiveBpsEvidence(
@@ -2526,19 +2747,32 @@ Kembalikan HANYA objek JSON valid:
         return;
       }
 
-      // Stage 1: Priority #1 Official BPS Web API v1 + Live Web Fallback in parallel
-      const [bpsApiResult, webEvidence] = await Promise.all([
+      // Stage 1: Priority #1 Official BPS Web API v1 + SIRUSA Metadata + Live Web Fallback in parallel
+      const [bpsApiResult, sirusaMeta, webEvidence] = await Promise.all([
         queryOfficialBpsWebApi({
           indicatorName,
           customKeyword: customQuery,
           targetYear,
           regions: [{ code: regionCode, name: regionName }],
         }),
+        fetchSirusaMetadataEvidence(indicatorName, customQuery),
         fetchLiveBpsEvidence(indicatorName, regionName, targetYear, customQuery),
       ]);
 
       const directBps = bpsApiResult.directMatches.get(regionCode) || null;
       const portalFallback = getBpsPortalInfo(regionCode);
+
+      const sirusaEvidenceItems: Omit<RetrievedEvidence, 'index'>[] = sirusaMeta
+        ? [
+            {
+              title: sirusaMeta.title,
+              url: sirusaMeta.url,
+              snippet: `Metadata Resmi SIRUSA BPS: ${sirusaMeta.snippet}`,
+              domainTrust: 'official_bps' as DomainTrust,
+              host: 'sirusa.web.bps.go.id',
+            },
+          ]
+        : [];
 
       const evidenceList: RetrievedEvidence[] = [
         ...bpsApiResult.evidenceChunks.map((ch) => ({
@@ -2548,9 +2782,10 @@ Kembalikan HANYA objek JSON valid:
           domainTrust: 'official_bps' as DomainTrust,
           host: ch.host,
         })),
+        ...sirusaEvidenceItems,
         ...webEvidence.map(({ index: _idx, ...rest }) => rest),
       ]
-        .slice(0, 16)
+        .slice(0, 18)
         .map((it, idx) => ({ index: idx + 1, ...it }));
 
       const groundingSources: GroundingSourceLink[] =
@@ -2576,11 +2811,16 @@ Kembalikan HANYA objek JSON valid:
         'ribu ton',
         'juta Rupiah',
         'triliun Rupiah',
+        'Rp/kapita/bulan',
+        'Rupiah',
       ];
       const ALLOWED_PERIODS = ['Tahunan', 'Semesteran', 'Triwulanan', 'Bulanan'];
 
       let parsed: any = null;
       {
+        const sirusaBlock = sirusaMeta
+          ? `\nREFERENSI METADATA SIRUSA BPS (${sirusaMeta.url}):\n${sirusaMeta.snippet}\n`
+          : '';
         const evidenceBlock =
           evidenceList.length > 0
             ? evidenceList
@@ -2591,27 +2831,29 @@ Kembalikan HANYA objek JSON valid:
                 .join('\n\n')
             : '(Tidak ditemukan cuplikan langsung dari pencarian web BPS.)';
 
-        const prompt = `Anda membantu Redaksi BLINDSPOT menambahkan INDIKATOR STATISTIK BARU dan mengambil nilainya secara ketat HANYA dari TEKS BUKTI BPS di bawah.
+        const prompt = `Anda membantu Redaksi BLINDSPOT menambahkan INDIKATOR STATISTIK BARU dan mengambil nilainya secara ketat HANYA dari TEKS BUKTI BPS & METADATA SIRUSA di bawah.
 
 Permintaan Indikator Baru:
 - Nama Indikator: ${indicatorName}
 - Wilayah: ${regionName} (kode ${regionCode})
 - Target Tahun: ${targetYear}
 ${customQuery ? `- Kata kunci tambahan: ${customQuery}` : ''}
-
+${sirusaBlock}
 ATURAN KETAT ANTI-HALUSINASI:
 1. HANYA ekstrak "scraped_value" jika angka untuk "${indicatorName}" di "${regionName}" tahun "${targetYear}" BENAR-BENAR TERTULIS di TEKS BUKTI [SRC-1..N].
 2. Jika tahun "${targetYear}" (terutama 2026) BELUM TERSEDIA di TEKS BUKTI, WAJIB set:
    "scraped_value": null,
    "availability_status": "not_released_yet",
    dan jika ada nilai tahun terakhir (mis. 2024 atau 2025) yang tertulis di TEKS BUKTI, isi "latest_available_year" dan "latest_available_value".
-3. Untuk "historical_years" dan "historical_values", HANYA masukkan pasangan tahun & angka yang benar-benar ada di TEKS BUKTI (boleh 1-5 titik). DILARANG mengarang angka deret historis.
+3. Untuk "historical_years" dan "historical_values", HANYA masukkan pasangan tahun & angka yang benar-benar ada di TEKS BUKTI (boleh 1-10 titik). DILARANG mengarang angka deret historis.
 4. Sertakan "source_index" (nomor integer [SRC-X]) dan "evidence_snippet" berupa kutipan kalimat PERSIS (verbatim) dari [SRC-X].
 5. Pilihkan klasifikasi statistik yang tepat:
    - category: salah satu dari ${JSON.stringify(ALLOWED_CATEGORIES)}
-   - direction_semantics: "higher_is_better" atau "lower_is_better"
-   - changes_unit: salah satu dari ${JSON.stringify(ALLOWED_CHANGES_UNITS)}
+   - direction_semantics: salah satu dari "higher_is_better", "lower_is_better", atau "neutral". Gunakan "neutral" untuk indikator referensi yang tidak memiliki arah baik/buruk absolut (misalnya Garis Kemiskinan, Jumlah Penduduk, Kepadatan Penduduk, Upah Minimum, Rasio Jenis Kelamin, Luas Wilayah).
+   - unit: satuan asli yang akurat sesuai publikasi BPS (boleh satuan kustom bila di luar daftar standar, misal "Rp/kapita/bulan", "kg/kapita", "unit", "indeks").
+   - changes_unit: salah satu dari ${JSON.stringify(ALLOWED_CHANGES_UNITS)} atau satuan perubahan kustom yang paling sesuai (maks 40 karakter).
    - periods: salah satu dari ${JSON.stringify(ALLOWED_PERIODS)}
+6. Gunakan REFERENSI METADATA SIRUSA BPS (jika tersedia) untuk menulis "description" yang akurat dan ringkas, lalu susun "hook_headline", "factfulness_myth", dan "factfulness_reality" yang tajam dan membumi (tanpa menyebut nama tokoh/konsultan atau em-dash).
 
 TEKS BUKTI LIVE:
 ${evidenceBlock}
@@ -2625,11 +2867,11 @@ Kembalikan HANYA objek JSON valid:
   "periods": "Tahunan",
   "release_date": "${targetYear}-12-01",
   "category": "Statistik Ekonomi",
-  "direction_semantics": "higher_is_better",
+  "direction_semantics": "higher_is_better | lower_is_better | neutral",
   "changes_unit": "persen poin",
   "historical_years": ["2024", "2025"],
   "historical_values": [67.8, 68.5],
-  "description": "Definisi konsep resmi sesuai standar Metadata Indikator SIRUSA BPS (sirusa.web.bps.go.id/metadata), ringkas dan akurat (maks 350 karakter)",
+  "description": "Definisi konsep resmi sesuai standar Metadata Indikator SIRUSA BPS (sirusa.web.bps.go.id/metadata), ringkas dan akurat (maks 400 karakter)",
   "hook_headline": "Judul temuan jurnalisme data yang netral dan lugas (maks 140 karakter)",
   "factfulness_myth": "Anggapan umum yang sering keliru tentang indikator ini (maks 180 karakter)",
   "factfulness_reality": "Fakta statistik berbasis metodologi BPS (maks 220 karakter)",
@@ -2763,13 +3005,18 @@ Kembalikan HANYA objek JSON valid:
       const category = ALLOWED_CATEGORIES.includes(parsed?.category)
         ? parsed.category
         : 'Statistik Ekonomi';
-      const directionSemantics =
-        parsed?.direction_semantics === 'lower_is_better'
+      const directionSemantics: 'higher_is_better' | 'lower_is_better' | 'neutral' =
+        parsed?.direction_semantics === 'neutral'
+          ? 'neutral'
+          : parsed?.direction_semantics === 'lower_is_better'
           ? 'lower_is_better'
-          : 'higher_is_better';
-      const changesUnit = ALLOWED_CHANGES_UNITS.includes(parsed?.changes_unit)
-        ? parsed.changes_unit
-        : 'persen poin';
+          : parsed?.direction_semantics === 'higher_is_better'
+          ? 'higher_is_better'
+          : inferDirectionSemanticsFallback(indicatorName);
+      const rawChangesUnit = clampString(parsed?.changes_unit, 40);
+      const changesUnit = ALLOWED_CHANGES_UNITS.includes(rawChangesUnit)
+        ? rawChangesUnit
+        : rawChangesUnit || 'persen poin';
       const periods = ALLOWED_PERIODS.includes(parsed?.periods)
         ? parsed.periods
         : 'Tahunan';
@@ -2782,7 +3029,7 @@ Kembalikan HANYA objek JSON valid:
           region_name: regionName,
           target_year: targetYear,
           scraped_value: verifiedValueStr,
-          unit: (useDirectBps && directBps?.unit) || clampString(parsed?.unit, 45) || 'persen',
+          unit: (useDirectBps && directBps?.unit) || clampString(parsed?.unit, 50) || 'persen',
           matched_year: matchedYear || (isUnavailable ? latestAvailableYear : targetYear),
           period:
             (useDirectBps && directBps?.period) ||
@@ -2800,7 +3047,7 @@ Kembalikan HANYA objek JSON valid:
           historical_years: histYears,
           historical_values: histValues,
           description: sanitizeEditorialCopy(
-            parsed?.description || directBps?.definition,
+            parsed?.description || sirusaMeta?.definition || directBps?.definition,
             `Indikator ${indicatorName} untuk ${regionName} berdasarkan publikasi resmi BPS.`
           ).slice(0, 600),
           hook_headline: sanitizeEditorialCopy(
@@ -2813,10 +3060,13 @@ Kembalikan HANYA objek JSON valid:
             ? directBps!.source_reference.slice(0, 260)
             : matchedSource
             ? `${matchedSource.title} (${matchedSource.host})`.slice(0, 260)
+            : sirusaMeta
+            ? `${sirusaMeta.title} (sirusa.web.bps.go.id)`.slice(0, 260)
             : `Publikasi Resmi BPS ${regionName}`,
           source_url: useDirectBps
             ? directBps!.source_url
-            : matchedSource?.url || portalFallback.portalUrl,
+            : matchedSource?.url || sirusaMeta?.url || portalFallback.portalUrl,
+          sirusa_url: sirusaMeta?.url || undefined,
           evidence_snippet:
             evidenceSnippet ||
             (isUnavailable
@@ -2824,7 +3074,7 @@ Kembalikan HANYA objek JSON valid:
               : ''),
           domain_trust: useDirectBps
             ? ('official_bps' as DomainTrust)
-            : matchedSource?.domainTrust || ('none' as DomainTrust),
+            : matchedSource?.domainTrust || (sirusaMeta ? ('official_bps' as DomainTrust) : ('none' as DomainTrust)),
           availability_status: audit.availability_status,
           confidence_score: audit.confidence_score,
           confidence_level: audit.confidence_level,
