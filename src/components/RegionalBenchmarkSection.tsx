@@ -1232,7 +1232,7 @@ export const RegionalBenchmarkSection: React.FC<
                                         textAnchor="end"
                                         className="fill-neutral-400 dark:fill-slate-500 text-[10px] font-mono-tabular"
                                       >
-                                        {tickVal.toFixed(1).replace('.', ',')}
+                                        {tickVal.toFixed(Math.max(2, metric.decimals)).replace('.', ',')}
                                       </text>
                                     </g>
                                   );
@@ -1532,7 +1532,7 @@ export const RegionalBenchmarkSection: React.FC<
                                       textAnchor="end"
                                       className="fill-neutral-400 dark:fill-slate-500 text-[10px] font-mono-tabular"
                                     >
-                                      {tickVal.toFixed(1).replace('.', ',')}
+                                      {tickVal.toFixed(Math.max(2, metric.decimals)).replace('.', ',')}
                                     </text>
                                   </g>
                                 );
@@ -1694,7 +1694,7 @@ export const RegionalBenchmarkSection: React.FC<
                                       textAnchor="end"
                                       className="fill-neutral-400 dark:fill-slate-500 text-[10px] font-mono-tabular"
                                     >
-                                      {tickVal.toFixed(1).replace('.', ',')}
+                                      {tickVal.toFixed(Math.max(2, metric.decimals)).replace('.', ',')}
                                     </text>
                                   </g>
                                 );

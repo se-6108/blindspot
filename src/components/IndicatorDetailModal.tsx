@@ -576,7 +576,7 @@ export const IndicatorDetailModal: React.FC<IndicatorDetailModalProps> = ({
                       textAnchor="end"
                       className="fill-neutral-400 dark:fill-slate-400 text-[11px] font-mono-tabular"
                     >
-                      {labelVal.toFixed(1).replace('.', ',')}
+                      {labelVal.toFixed(2).replace('.', ',')}
                     </text>
                   </g>
                 );
@@ -642,8 +642,8 @@ export const IndicatorDetailModal: React.FC<IndicatorDetailModalProps> = ({
                 const isHovered = idx === hoveredIdx;
                 const isReached = idx <= reachedIntIdx;
                 const showPill = isAtEnd ? true : isReached || isHovered;
-                const valLabel = pt.val.toString().replace('.', ',');
-                const pillW = Math.max(42, Math.min(64, valLabel.length * 7 + 16));
+                const valLabel = pt.val.toFixed(2).replace('.', ',');
+                const pillW = Math.max(46, valLabel.length * 7 + 16);
                 const pillY = computedLabelYs[idx] ?? pt.y - 29;
 
                 return (

@@ -780,7 +780,7 @@ export const DataJournalismArticlesSection: React.FC<
                         textAnchor="end"
                         className="fill-neutral-500 dark:fill-slate-400 text-[10.5px] font-mono-tabular"
                       >
-                        {labelVal.toFixed(1).replace('.', ',')}
+                        {labelVal.toFixed(2).replace('.', ',')}
                       </text>
                     </g>
                   );
@@ -821,7 +821,7 @@ export const DataJournalismArticlesSection: React.FC<
                             : 'fill-neutral-700 dark:fill-slate-200 font-bold'
                         }`}
                       >
-                        {pt.val.toString().replace('.', ',')}
+                        {pt.val.toFixed(2).replace('.', ',')}
                       </text>
                       <text
                         x={pt.x}

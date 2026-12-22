@@ -954,7 +954,7 @@ export const GapminderExplorerSection: React.FC<
                     textAnchor="end"
                     className="fill-[#0284C7] text-[11px] font-bold font-mono-tabular"
                   >
-                    {valLeft.toFixed(1).replace('.', ',')}
+                    {valLeft.toFixed(2).replace('.', ',')}
                   </text>
                   <text
                     x={svgW - padR + 14}
@@ -962,7 +962,7 @@ export const GapminderExplorerSection: React.FC<
                     textAnchor="start"
                     className="fill-[#0D9488] text-[11px] font-bold font-mono-tabular"
                   >
-                    {valRight.toFixed(1).replace('.', ',')}
+                    {valRight.toFixed(2).replace('.', ',')}
                   </text>
                 </g>
               );
@@ -1048,10 +1048,10 @@ export const GapminderExplorerSection: React.FC<
               const isReached = idx <= effectiveProgress + 0.05;
               const showBadge = isAtEnd || isReached || isHovered;
 
-              const valStrA = ptA.val.toString().replace('.', ',');
-              const pillWA = Math.max(46, valStrA.length * 6.6 + 14);
-              const valStrB = ptB ? ptB.val.toString().replace('.', ',') : '';
-              const pillWB = ptB ? Math.max(46, valStrB.length * 6.6 + 14) : 46;
+              const valStrA = ptA.val.toFixed(2).replace('.', ',');
+              const pillWA = Math.max(48, valStrA.length * 6.6 + 14);
+              const valStrB = ptB ? ptB.val.toFixed(2).replace('.', ',') : '';
+              const pillWB = ptB ? Math.max(48, valStrB.length * 6.6 + 14) : 48;
 
               const labelAY = computedLabelAPos[idx] ?? ptA.y - 29;
               const labelBY = computedLabelBPos[idx] ?? (ptB ? ptB.y - 29 : 0);
@@ -1346,7 +1346,7 @@ export const GapminderExplorerSection: React.FC<
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sky-100 dark:border-slate-800">
                 <div className="flex items-baseline gap-2 pl-3 border-l-[3px] border-[#0284C7] dark:border-sky-400">
                   <span className="text-3xl sm:text-4xl font-extrabold font-mono-tabular leading-none tracking-tight text-[#141414] dark:text-white">
-                    {curPtA?.val.toString().replace('.', ',')}
+                    {curPtA?.val.toFixed(2).replace('.', ',')}
                   </span>
                   <span className="text-xs font-extrabold text-neutral-600 dark:text-slate-400">
                     {primaryInd.unit}
@@ -1384,13 +1384,13 @@ export const GapminderExplorerSection: React.FC<
                   <span>
                     Min ({years[0]}–{years[years.length - 1]}):{' '}
                     <strong className="text-neutral-700 dark:text-slate-200">
-                      {minA.toString().replace('.', ',')}
+                      {minA.toFixed(2).replace('.', ',')}
                     </strong>
                   </span>
                   <span>
                     Maks:{' '}
                     <strong className="text-neutral-700 dark:text-slate-200">
-                      {maxA.toString().replace('.', ',')}
+                      {maxA.toFixed(2).replace('.', ',')}
                     </strong>
                   </span>
                 </div>
@@ -1445,7 +1445,7 @@ export const GapminderExplorerSection: React.FC<
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-teal-100 dark:border-slate-800">
                 <div className="flex items-baseline gap-2 pl-3 border-l-[3px] border-[#0D9488] dark:border-teal-400">
                   <span className="text-3xl sm:text-4xl font-extrabold font-mono-tabular leading-none tracking-tight text-[#141414] dark:text-white">
-                    {curPtB?.val.toString().replace('.', ',')}
+                    {curPtB?.val.toFixed(2).replace('.', ',')}
                   </span>
                   <span className="text-xs font-extrabold text-neutral-600 dark:text-slate-400">
                     {secondaryInd.unit}
@@ -1483,13 +1483,13 @@ export const GapminderExplorerSection: React.FC<
                   <span>
                     Min ({years[0]}–{years[years.length - 1]}):{' '}
                     <strong className="text-neutral-700 dark:text-slate-200">
-                      {minB.toString().replace('.', ',')}
+                      {minB.toFixed(2).replace('.', ',')}
                     </strong>
                   </span>
                   <span>
                     Maks:{' '}
                     <strong className="text-neutral-700 dark:text-slate-200">
-                      {maxB.toString().replace('.', ',')}
+                      {maxB.toFixed(2).replace('.', ',')}
                     </strong>
                   </span>
                 </div>
@@ -1536,7 +1536,7 @@ export const GapminderExplorerSection: React.FC<
                 <p className="text-xs text-neutral-700 dark:text-slate-300 font-medium leading-relaxed">
                   {activePreset
                     ? activePreset.insight
-                    : `Membandingkan pergerakan simultan ${primaryInd.name} (${curPtA?.val.toString().replace('.', ',')} ${primaryInd.unit}) dan ${secondaryInd.name} (${curPtB?.val.toString().replace('.', ',')} ${secondaryInd.unit}) pada tahun ${activeYearLabel}.`}
+                    : `Membandingkan pergerakan simultan ${primaryInd.name} (${curPtA?.val.toFixed(2).replace('.', ',')} ${primaryInd.unit}) dan ${secondaryInd.name} (${curPtB?.val.toFixed(2).replace('.', ',')} ${secondaryInd.unit}) pada tahun ${activeYearLabel}.`}
                 </p>
               </div>
 

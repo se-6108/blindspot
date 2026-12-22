@@ -688,7 +688,7 @@ export const PresentationModeModal: React.FC<PresentationModeModalProps> = ({
                 {[0, 0.5, 1].map((ratio, idx) => {
                   const yPos = padTop + ratio * plotH;
                   const labelVal = (maxVal - ratio * valRange)
-                    .toFixed(1)
+                    .toFixed(2)
                     .replace('.', ',');
                   return (
                     <g key={idx}>
@@ -745,32 +745,36 @@ export const PresentationModeModal: React.FC<PresentationModeModalProps> = ({
                         stroke="#0284C7"
                         strokeWidth={isLast ? '3.5' : '2.5'}
                       />
-                      {showLabel && (
-                        <>
-                          <rect
-                            x={pt.x - 24}
-                            y={pt.y - 28}
-                            width="48"
-                            height="18"
-                            rx="6"
-                            fill={isLast ? '#0284C7' : '#FFFFFF'}
-                            stroke={isLast ? '#0284C7' : '#E2E8F0'}
-                            strokeWidth="1"
-                          />
-                          <text
-                            x={pt.x}
-                            y={pt.y - 16}
-                            textAnchor="middle"
-                            className={`text-[10px] font-mono-tabular ${
-                              isLast
-                                ? 'font-extrabold fill-white'
-                                : 'font-bold fill-neutral-700'
-                            }`}
-                          >
-                            {String(pt.val).replace('.', ',')}
-                          </text>
-                        </>
-                      )}
+                      {showLabel && (() => {
+                        const valStr = pt.val.toFixed(2).replace('.', ',');
+                        const pillW = Math.max(50, valStr.length * 6.5 + 14);
+                        return (
+                          <>
+                            <rect
+                              x={pt.x - pillW / 2}
+                              y={pt.y - 28}
+                              width={pillW}
+                              height="18"
+                              rx="6"
+                              fill={isLast ? '#0284C7' : '#FFFFFF'}
+                              stroke={isLast ? '#0284C7' : '#E2E8F0'}
+                              strokeWidth="1"
+                            />
+                            <text
+                              x={pt.x}
+                              y={pt.y - 16}
+                              textAnchor="middle"
+                              className={`text-[10px] font-mono-tabular ${
+                                isLast
+                                  ? 'font-extrabold fill-white'
+                                  : 'font-bold fill-neutral-700'
+                              }`}
+                            >
+                              {valStr}
+                            </text>
+                          </>
+                        );
+                      })()}
                       <text
                         x={pt.x}
                         y={svgHeight - 10}

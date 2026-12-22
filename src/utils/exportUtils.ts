@@ -605,7 +605,7 @@ export function downloadSingleCueCardPng(
     ctx.fillStyle = pal.inkMuted;
     ctx.font = '600 13px "Montserrat", sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(labelVal.toFixed(1).replace('.', ','), plotL - 14, yPos + 4);
+    ctx.fillText(labelVal.toFixed(2).replace('.', ','), plotL - 14, yPos + 4);
     ctx.textAlign = 'left';
   });
 
@@ -690,7 +690,7 @@ export function downloadSingleCueCardPng(
 
   pts.forEach((pt, idx) => {
     const isLast = idx === pts.length - 1;
-    const valLabel = pt.val.toString().replace('.', ',');
+    const valLabel = pt.val.toFixed(2).replace('.', ',');
 
     if (isLast) {
       ctx.beginPath();
@@ -1305,11 +1305,11 @@ export function downloadCorrelationTrendPng(params: {
     ctx.fillStyle = pal.accentText;
     ctx.font = '700 13px "Montserrat", sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(valLeft.toFixed(1).replace('.', ','), plotL - 14, yPos + 4);
+    ctx.fillText(valLeft.toFixed(2).replace('.', ','), plotL - 14, yPos + 4);
 
     ctx.fillStyle = pal.teal;
     ctx.textAlign = 'left';
-    ctx.fillText(valRight.toFixed(1).replace('.', ','), plotR + 14, yPos + 4);
+    ctx.fillText(valRight.toFixed(2).replace('.', ','), plotR + 14, yPos + 4);
   });
 
   // Bottom baseline
@@ -1479,7 +1479,7 @@ export function downloadCorrelationTrendPng(params: {
     const labelBY = computedLabelBPos[idx] ?? (ptB ? ptB.y - 31 : 0);
 
     ctx.font = '800 12px "Montserrat", sans-serif';
-    const valStrA = ptA.val.toString().replace('.', ',');
+    const valStrA = ptA.val.toFixed(2).replace('.', ',');
     const pillWA = Math.max(52, ctx.measureText(valStrA).width + 18);
 
     drawRoundedRect(ctx, ptA.x - pillWA / 2, labelAY, pillWA, pillH, 7);
@@ -1494,7 +1494,7 @@ export function downloadCorrelationTrendPng(params: {
     ctx.fillText(valStrA, ptA.x, labelAY + 15);
 
     if (ptB) {
-      const valStrB = ptB.val.toString().replace('.', ',');
+      const valStrB = ptB.val.toFixed(2).replace('.', ',');
       const pillWB = Math.max(52, ctx.measureText(valStrB).width + 18);
 
       drawRoundedRect(ctx, ptB.x - pillWB / 2, labelBY, pillWB, pillH, 7);
@@ -1542,7 +1542,7 @@ export function downloadCorrelationTrendPng(params: {
   ctx.fillStyle = pal.accentText;
   ctx.font = '800 34px "Montserrat", sans-serif';
   ctx.fillText(
-    `${curA ? curA.val.toString().replace('.', ',') : '-'} ${primaryInd.unit}`,
+    `${curA ? curA.val.toFixed(2).replace('.', ',') : '-'} ${primaryInd.unit}`,
     padX + 20,
     boxY + 128
   );
@@ -1566,7 +1566,7 @@ export function downloadCorrelationTrendPng(params: {
   ctx.fillStyle = pal.teal;
   ctx.font = '800 34px "Montserrat", sans-serif';
   ctx.fillText(
-    `${curB ? curB.val.toString().replace('.', ',') : '-'} ${secondaryInd.unit}`,
+    `${curB ? curB.val.toFixed(2).replace('.', ',') : '-'} ${secondaryInd.unit}`,
     box2X + 20,
     boxY + 128
   );
@@ -2282,7 +2282,7 @@ export function downloadRegionalBenchmarkCardPng(params: {
       ctx.fillStyle = pal.inkMuted;
       ctx.font = '600 11px "Montserrat", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(gVal.toFixed(1).replace('.', ','), plotL - 10, gy + 4);
+      ctx.fillText(gVal.toFixed(Math.max(2, decimals)).replace('.', ','), plotL - 10, gy + 4);
     }
     ctx.textAlign = 'left';
 
@@ -2397,7 +2397,7 @@ export function downloadRegionalBenchmarkCardPng(params: {
       ctx.fillStyle = pal.inkMuted;
       ctx.font = '600 11px "Montserrat", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(gVal.toFixed(1).replace('.', ','), plotL - 10, gy + 4);
+      ctx.fillText(gVal.toFixed(Math.max(2, decimals)).replace('.', ','), plotL - 10, gy + 4);
     }
     ctx.textAlign = 'left';
 
@@ -2508,7 +2508,7 @@ export function downloadRegionalBenchmarkCardPng(params: {
       ctx.fillStyle = pal.inkMuted;
       ctx.font = '600 11px "Montserrat", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(gVal.toFixed(1).replace('.', ','), plotL - 10, gy + 4);
+      ctx.fillText(gVal.toFixed(Math.max(2, decimals)).replace('.', ','), plotL - 10, gy + 4);
       ctx.textAlign = 'left';
     }
 
@@ -2988,7 +2988,7 @@ export function downloadArticlePng(params: {
       ctx.fillStyle = isLast ? pal.accentText : pal.inkSecondary;
       ctx.font = `${isLast ? '800' : '600'} 11.5px "Montserrat", sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(pt.v.toString().replace('.', ','), pt.x, pt.y - 11);
+      ctx.fillText(pt.v.toFixed(2).replace('.', ','), pt.x, pt.y - 11);
       ctx.fillStyle = pal.inkMuted;
       ctx.font = '600 11px "Montserrat", sans-serif';
       ctx.fillText(pt.yr, pt.x, pB + 22);
@@ -3133,9 +3133,11 @@ export function downloadMultiRegionCanvasPng(params: {
   const yearRangeLabel =
     years.length > 1 ? `${years[0]}–${activeYear}` : activeYear;
 
-  const fmtVal1 = (v: number) => v.toFixed(decimals).replace('.', ',');
+  const fmtVal1 = (v: number) => v.toFixed(Math.max(2, decimals)).replace('.', ',');
   const fmtVal2 = (v: number) =>
-    secondaryMetric ? v.toFixed(secondaryMetric.decimals).replace('.', ',') : '';
+    secondaryMetric
+      ? v.toFixed(Math.max(2, secondaryMetric.decimals)).replace('.', ',')
+      : '';
 
   // Build ranked snapshot at activeYear (fallback to latest value <= activeYear)
   const rankedRows = series

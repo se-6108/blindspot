@@ -227,7 +227,7 @@ function resolveDiscreteAtIdx(
 }
 
 function formatMetricNum(v: number, decimals: number): string {
-  return v.toFixed(decimals).replace('.', ',');
+  return v.toFixed(Math.max(2, decimals)).replace('.', ',');
 }
 
 function diamondPoints(cx: number, cy: number, r: number): string {
